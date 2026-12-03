@@ -148,11 +148,20 @@ export default function App() {
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
   const [modal, setModal] = useState<ModalType | null>(null);
+  const [addedGroup, setAddedGroup] = useState<{ releaseId: number; groupId: number } | null>(null);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [detailDeleteTarget, setDetailDeleteTarget] = useState<DetailTarget | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
+
+  useEffect(() => {
+    if (modal || !addedGroup || selected?.release.id !== addedGroup.releaseId) return;
+    const heading = document.getElementById(`timeline-group-${addedGroup.groupId}`);
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    setAddedGroup(null);
+  }, [addedGroup, modal, selected?.release.id]);
 
   const loadSummaries = useCallback(async () => {
     setLoading(true);
@@ -319,17 +328,18 @@ export default function App() {
     }
   }
 
-  function commit(nextWork: ReleaseWork, section: ReleaseWorkSection, allowEmptyTimeline = false) {
+  async function commit(nextWork: ReleaseWork, section: ReleaseWorkSection, allowEmptyTimeline = false): Promise<string | null> {
     const previous = selectedRef.current;
-    if (!previous || previous.release.id !== nextWork.release.id) return;
+    if (!previous || previous.release.id !== nextWork.release.id) return "作業が切り替わったため保存できませんでした。";
     const consolidated: ReleaseWork = section === "release" ? { ...previous, release: nextWork.release }
       : section === "timeline" ? { ...previous, timeline: nextWork.timeline, timelineGroups: nextWork.timelineGroups }
         : section === "staffing" ? { ...previous, staffing: nextWork.staffing }
           : section === "approvals" ? { ...previous, approvals: nextWork.approvals }
             : { ...previous, links: nextWork.links };
     if (!allowEmptyTimeline && section === "timeline" && previous.timeline.length > 0 && consolidated.timeline.length === 0) {
-      setError("Timelineが空になる保存を安全のため中止しました。一覧を更新して内容を確認してください。");
-      return;
+      const message = "Timelineが空になる保存を安全のため中止しました。一覧を更新して内容を確認してください。";
+      setError(message);
+      return message;
     }
     const stamped: ReleaseWork = {
       ...consolidated,
@@ -341,12 +351,12 @@ export default function App() {
       setDemoWorks((current) => current.map((work) => work.release.id === stamped.release.id ? stamped : work));
       setSummaries((current) => current.map((summary) => summary.id === stamped.release.id ? toSummary(stamped) : summary));
       setError("");
-      return;
+      return null;
     }
     const saveId = ++latestSaveIdRef.current;
     pendingSaveCountRef.current += 1;
     setSaving(true);
-    saveQueueRef.current = saveQueueRef.current.then(async () => {
+    const save = saveQueueRef.current.then(async () => {
       try {
         const saved = normalizeWork(await saveReleaseWork(stamped, section));
         if (saveId === latestSaveIdRef.current && selectedRef.current?.release.id === saved.release.id) {
@@ -355,8 +365,10 @@ export default function App() {
           setSummaries((current) => current.map((summary) => summary.id === saved.release.id ? toSummary(saved) : summary));
           setError("");
         }
+        return null;
       } catch (reason) {
-        if (saveId === latestSaveIdRef.current) {
+        const message = reason instanceof Error ? reason.message : "保存に失敗しました";
+        if (saveId === latestSaveIdRef.current && selectedRef.current?.release.id === stamped.release.id) {
           try {
             const reloaded = normalizeWork(await fetchReleaseWork(stamped.release.id));
             selectedRef.current = reloaded;
@@ -366,13 +378,16 @@ export default function App() {
             selectedRef.current = previous;
             setSelected(previous);
           }
-          setError(reason instanceof Error ? reason.message : "保存に失敗しました");
+          setError(message);
         }
+        return message;
       } finally {
         pendingSaveCountRef.current -= 1;
         if (pendingSaveCountRef.current === 0) setSaving(false);
       }
     });
+    saveQueueRef.current = save.then(() => undefined);
+    return save;
   }
 
   async function deleteSelectedWork() {
@@ -628,14 +643,21 @@ export default function App() {
     if (!selected) return;
     if (modal === "timelineGroup") {
       const current = selectedRef.current;
-      if (!current) return;
+      if (!current || pendingSaveCountRef.current > 0) return;
       const name = String(values.groupName ?? "").trim();
       const groups = current.timelineGroups ?? [];
       if (!name || groups.some((group) => group.name === name)) {
         setFormError(name ? "同じ名前のグループが存在します。" : "グループ名を入力してください。");
         return;
       }
-      commit({ ...current, timelineGroups: [...groups, { id: nextId(groups), name }] }, "timeline");
+      const group = { id: nextId(groups), name };
+      setFormError("");
+      const error = await commit({ ...current, timelineGroups: [...groups, group] }, "timeline");
+      if (error) {
+        setFormError(error);
+        return;
+      }
+      setAddedGroup({ releaseId: current.release.id, groupId: group.id });
       closeModal();
       return;
     }
@@ -701,7 +723,7 @@ export default function App() {
           <WorkList summaries={summaries} loading={loading} onCreate={() => openModal("work")} onRefresh={() => void loadSummaries()} onOpen={openWork} />
         )}
       </section>
-      {modal && <ItemModal timelineGroups={selected?.timelineGroups ?? []} timelineItems={selected?.timeline ?? []} type={modal} editTarget={editTarget} releaseDate={selected?.release.releaseDate} staffing={selected?.staffing || []} approvals={selected?.approvals || []} links={selected?.links || []} approvalCategories={approvalCategories} formError={formError} saving={saving} onClose={closeModal} onSubmit={submitItem} onRequestDelete={requestDetailDelete} />}
+      {modal && <ItemModal timelineGroups={selected?.timelineGroups ?? []} timelineItems={selected?.timeline ?? []} type={modal} editTarget={editTarget} releaseDate={selected?.release.releaseDate} staffing={selected?.staffing || []} approvals={selected?.approvals || []} links={selected?.links || []} approvalCategories={approvalCategories} formError={formError} saving={saving} onClose={() => { if (modal !== "timelineGroup" || pendingSaveCountRef.current === 0) closeModal(); }} onSubmit={submitItem} onRequestDelete={requestDetailDelete} />}
       {preview && <PreviewModal timelineItems={selected?.timeline ?? []} preview={preview} onClose={() => setPreview(null)} onEdit={(target) => openEditor(target)} onRequestDelete={requestDetailDelete} />}
       {copyOpen && selected && <CopyWorkModal work={selected} saving={saving} onClose={() => setCopyOpen(false)} onSubmit={submitCopy} />}
       {deleteConfirmOpen && selected && <DeleteConfirmModal work={selected} saving={saving} onClose={() => setDeleteConfirmOpen(false)} onConfirm={() => void deleteSelectedWork()} />}
@@ -883,7 +905,7 @@ function TimelineList({ items, groups, approvals, links, disabled, onEdit, onOpe
         const source = items.find((item) => item.id === draggingId);
         if (!disabled && source) onReorder(source.id, null, plan ?? source.plan, "after", groupId);
         setDraggingId(null);
-      }}><div className="timeline-group-heading"><h3>{name}</h3><span>{planItems.length}件</span></div>
+      }}><div className="timeline-group-heading" id={groupId == null ? undefined : `timeline-group-${groupId}`} tabIndex={groupId == null ? undefined : -1}><h3>{name}</h3><span>{planItems.length}件</span></div>
       {planItems.length ? planItems.map((item) => { const approval = linkedApproval(item, approvals); const resource = linkedResource(item, links); return <div key={item.id} draggable={!disabled} className={`timeline-row ${item.status === "完了" ? "done" : ""} ${draggingId === item.id ? "dragging" : ""}`} onClick={() => onEdit(item)} onKeyDown={(event) => { if (event.key === "Enter") onEdit(item); }} onDragStart={(event: DragEvent<HTMLDivElement>) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(item.id)); setDraggingId(item.id); }} onDragEnd={() => setDraggingId(null)} onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()} onDrop={(event: DragEvent<HTMLDivElement>) => { event.preventDefault(); event.stopPropagation(); const sourceId = Number(event.dataTransfer.getData("text/plain")) || draggingId; const source = items.find((row) => row.id === sourceId); if (!disabled && draggingId !== null && source) onReorder(source.id, item.id, plan ?? source.plan, "before", groupId); setDraggingId(null); }} role="button" tabIndex={disabled ? -1 : 0} aria-label={`${item.title}を編集`} title="ドラッグして並べ替え。クリックで編集"><span className="drag-handle">⋮⋮</span><span className="time">{formatDateTime(item.startAt)}</span><span className="line"><i>{item.status === "完了" ? "✓" : "•"}</i></span><span className="task"><strong><span className="timeline-item-number">{numbers.get(item.id)}</span><b className={`timeline-kind kind-${item.kind || "作業"}`}>{item.kind || "作業"}</b>{item.title}</strong>{item.component && <small className="timeline-component" title={item.component}>対象：{item.component}</small>}{item.content && <small className="timeline-content">{item.content}</small>}{approval && <button type="button" className="timeline-approval-link" onClick={(event) => { event.stopPropagation(); onOpenApproval(approval); }}>申請物：{approval.title} ›</button>}{resource && <button type="button" className="timeline-resource-link" onClick={(event) => { event.stopPropagation(); onOpenResource(resource); }}>手順書：{resource.title} ›</button>}<small><b className="time-kind planned">予定</b>{groups.length > 0 && `${item.plan}・`}担当：{item.owner}・{formatDateTimeRange(item.startAt, item.endAt)}</small><small className={`actual-time ${item.actualStartAt ? "recorded" : ""}`}><b className="time-kind actual">実績</b>{item.actualStartAt ? item.actualEndAt ? formatDateTimeRange(item.actualStartAt, item.actualEndAt) : `${formatDateTime(item.actualStartAt)}–進行中` : "未入力"}</small></span><span className="timeline-row-actions"><span className={`tag status-${item.status}`}>{item.status}</span>{item.status === "未着手" && <button type="button" className="timeline-action start" disabled={disabled} onClick={(event) => { event.stopPropagation(); onStatusChange(item.id, "start"); }}>▶ 開始</button>}{item.status === "進行中" && <button type="button" className="timeline-action complete" disabled={disabled} onClick={(event) => { event.stopPropagation(); onStatusChange(item.id, "complete"); }}>✓ 完了</button>}</span></div>; }) : <p className="timeline-group-empty">ここにドロップして移動</p>}
     </section>;
   })}</div>;
@@ -1076,7 +1098,8 @@ function GanttChart({ items, groups, assignments, approvals, links, disabled, on
         return <div className="gantt-row gantt-group-header" key={`group-${section.id ?? "none"}`}
           data-gantt-group-drop={section.id ?? ""}
           data-group-active={insertion?.id === null && insertion.groupId === section.id ? "true" : undefined}>
-          <div className="gantt-section-label" title={section.name}>{section.name}</div>
+          <div className="gantt-section-label" id={section.id === null ? undefined : `timeline-group-${section.id}`}
+            tabIndex={section.id === null ? undefined : -1} title={section.name}>{section.name}</div>
           <div className="gantt-section-action">{section.items.length}件</div>
           <div className="gantt-section-line">{section.items.length === 0 ? "作業行をここにドロップ" : ""}</div>
         </div>;
@@ -1222,7 +1245,8 @@ function ItemModal({ type, editTarget, timelineItems, timelineGroups, releaseDat
     {type === "staffing" && <><div className="field-row"><label>氏名<input name="name" defaultValue={staffing?.name} placeholder="例：佐藤" required autoFocus /></label><label>電話番号<input name="phone" type="tel" defaultValue={staffing?.phone} placeholder="例：090-1234-5678" /></label></div><fieldset className="staffing-mode-fieldset"><legend>対応形態</legend><div className="staffing-mode-options">{staffingModes.map((mode) => <label className={`staffing-mode-option mode-${mode}`} key={mode}><input type="radio" name="workMode" value={mode} defaultChecked={staffingMode === mode} /><span><b>{staffingModeIcon(mode)}</b><strong>{mode}</strong></span></label>)}</div></fieldset><div className="field-row"><label>対応開始日時<input name="startAt" type="datetime-local" defaultValue={staffingStartAt} required /></label><label>対応終了日時<input name="endAt" type="datetime-local" defaultValue={staffingEndAt} required /></label></div><p className="field-help">新規追加時は当日作業の開始から8時間を初期表示します。</p><label>場所・拠点・補足（任意）<input name="location" defaultValue={staffing?.location} placeholder="例：名古屋、在宅、連絡先待機" /></label><label>役割・補足<input name="note" defaultValue={staffing?.note} placeholder="例：作業責任者、一次連絡先" /></label></>}
     {type === "timeline" && <><div className="field-row timeline-main-fields"><label>作業タイトル<input name="title" defaultValue={timeline?.title} placeholder="例：本番デプロイ" required autoFocus /></label><label>担当者<input name="owner" list="staffing-owner-options" defaultValue={timeline?.owner} placeholder="当日体制から選択または入力" required /></label><label>対象コンポーネント（任意）<input name="component" list="timeline-component-options" defaultValue={timeline?.component} maxLength={80} placeholder="例：APサーバ" /></label>
       <datalist id="timeline-component-options">{componentOptions.map((name) => <option key={name} value={name} />)}</datalist><datalist id="staffing-owner-options">{staffingOptions.map((assignment) => <option value={assignment.name} key={assignment.id}>{assignment.location}</option>)}</datalist></div><label>内容（任意）<textarea name="content" defaultValue={timeline?.content} rows={3} placeholder="具体的な作業内容や確認事項" /></label><div className="field-row timeline-classification"><label>種別<select name="kind" value={timelineKind} onChange={(event) => setTimelineKind(event.target.value as TimelineKind)}><option>作業</option><option>申請物</option></select></label><label>区分<select name="plan" defaultValue={timeline?.plan || "本線"}><option>本線</option><option>コンチプラン</option></select></label><label>状態<select name="status" defaultValue={timeline?.status || "未着手"}><option>未着手</option><option>進行中</option><option>完了</option></select></label><label>作業グループ<select name="groupId" defaultValue={timeline?.groupId ?? ""}><option value="">未分類</option>{timelineGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label></div>{timelineKind === "申請物" && <label>紐づける申請物（任意）<select name="approvalId" defaultValue={timeline?.approvalId ? String(timeline.approvalId) : ""}><option value="">紐づけなし</option>{approvals.map((item) => <option value={item.id} key={item.id}>{item.title}（{item.status}）</option>)}</select></label>}{timelineKind === "申請物" && !approvals.length && <p className="field-help">申請物一覧へ申請を登録すると、ここから紐づけを選択できます。</p>}{timelineKind === "作業" && <label>紐づける手順書・関連リンク（任意）<select name="resourceLinkId" defaultValue={timeline?.resourceLinkId ? String(timeline.resourceLinkId) : ""}><option value="">紐づけなし</option>{links.map((item) => <option value={item.id} key={item.id}>{item.title}（{item.category}）</option>)}</select></label>}{timelineKind === "作業" && !links.length && <p className="field-help">手順書・関連リンクを登録すると、ここから紐づけを選択できます。</p>}<p className="field-help">担当者は当日体制の登録メンバーから選択できます。未登録の名前も直接入力できます。</p><div className="timeline-time-fields"><fieldset className="time-fieldset"><legend>予定</legend><div className="field-row planned-time-fields"><label>作業日<input name="workDate" type="date" defaultValue={plannedStartAt.slice(0, 10)} required /></label><label>終了日<input name="endDate" type="date" defaultValue={plannedEndAt.slice(0, 10)} required /></label><label>開始時刻<input name="startTime" type="time" step="300" defaultValue={plannedStartAt.slice(11, 16)} required /></label><label>終了時刻<input name="endTime" type="time" step="300" defaultValue={plannedEndAt.slice(11, 16)} required /></label></div><div className="duration-presets"><span>開始から</span>{[15, 30, 60].map((minutes) => <button type="button" key={minutes} onClick={(event) => setPlannedDuration(event.currentTarget, minutes)}>＋{minutes}分</button>)}</div><p className="field-help">作業日と開始時刻は親作業の予定日時を初期表示します。日を跨ぐ場合は終了日を変更できます。</p></fieldset><fieldset className="time-fieldset actual"><legend>実績（任意）</legend><div className="field-row"><div className="actual-datetime-field"><label>実績開始日時<input name="actualStartAt" type="datetime-local" defaultValue={timeline?.actualStartAt} /></label><button type="button" className="set-now-button" onClick={(event) => setCurrentDateTime(event.currentTarget, "actualStartAt")}>◷ 今を開始に設定</button></div><div className="actual-datetime-field"><label>実績終了日時<input name="actualEndAt" type="datetime-local" defaultValue={timeline?.actualEndAt} /></label><button type="button" className="set-now-button" onClick={(event) => setCurrentDateTime(event.currentTarget, "actualEndAt")}>◷ 今を終了に設定</button></div></div><p className="field-help">作業中は実績開始のみ入力できます。</p></fieldset></div></>}
-    {type === "timelineGroup" && <label>グループ名<input name="groupName" required maxLength={40} autoFocus placeholder="例：GroupA" /></label>}
+    {type === "timelineGroup" && <><label>グループ名<input name="groupName" required maxLength={40} autoFocus placeholder="例：GroupA" readOnly={saving} /></label>
+      {demoMode && <p className="field-help">デモの変更はページを再読み込みするまで有効です。</p>}</>}
     {type === "approval" && <><label>申請名<input name="title" defaultValue={approval?.title} required autoFocus /></label><label>申請種別（任意）<input name="category" list="approval-category-options" defaultValue={approval?.category} placeholder="候補から選択または手入力" /></label><datalist id="approval-category-options">{approvalCategories.map((category) => <option value={category.name} key={category.id}>{category.description}</option>)}</datalist><p className="field-help">管理画面の候補から選択できます。候補にない種別も直接入力できます。</p><div className="field-row"><label>担当者<input name="owner" defaultValue={approval?.owner} required /></label><label>状態<select name="status" defaultValue={approval?.status || "未申請"}><option>未申請</option><option>申請中</option><option>回付済</option><option>結了済</option></select></label></div><label>期限<input name="due" type="date" defaultValue={approval?.due || releaseDate?.slice(0, 10)} required /></label><label>備考（任意）<textarea name="note" defaultValue={approval?.note} rows={3} placeholder="申請時の注意点や補足" /></label><UrlInputField label="申請リンク（任意）" defaultValue={approval?.url} /></>}
     {type === "link" && <><label>タイトル<input name="title" defaultValue={link?.title} required autoFocus /></label><label>カテゴリ<input name="category" defaultValue={link?.category} placeholder="手順書" required /></label><label>説明<input name="description" defaultValue={link?.description} required /></label><label>備考（任意）<textarea name="note" defaultValue={link?.note} rows={3} placeholder="利用時の注意点や補足" /></label><UrlInputField label="URL（任意）" defaultValue={link?.url} /></>}
     {type === "timeline" && <fieldset className="time-fieldset successor-fieldset">

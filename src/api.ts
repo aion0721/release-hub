@@ -105,6 +105,16 @@ export async function saveReleaseWork(work: ReleaseWork, section: ReleaseWorkSec
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   }, { notFound: "対象の作業が見つかりません" });
+  const expectedGroups = section === "timeline" ? work.timelineGroups ?? [] : [];
+  if (expectedGroups.length) {
+    const containsGroups = (record: ReleaseWork) => Array.isArray(record.timelineGroups) &&
+      expectedGroups.every((group) => record.timelineGroups?.some(({ id, name }) => id === group.id && name === group.name));
+    if (!containsGroups(saved)) {
+      const reloaded = await fetchReleaseWork(work.release.id);
+      if (containsGroups(reloaded)) return reloaded;
+      throw new Error("APIに作業グループが保存されませんでした。Release Hub同梱のAPIを使用している場合は、最新版に更新してください。");
+    }
+  }
   return workFromRecord(saved);
 }
 
