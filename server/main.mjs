@@ -83,6 +83,17 @@ function normalizeRecord(record) {
   record.release.projectNumber ||= record.release.version || "";
   delete record.release.version;
   record.timeline ||= [];
+  const groupIds = new Set();
+  record.timelineGroups = (Array.isArray(record.timelineGroups) ? record.timelineGroups : []).flatMap((group) => {
+    if (!Number.isSafeInteger(group?.id) || group.id <= 0 || groupIds.has(group.id) || typeof group.name !== "string") return [];
+    const name = group.name.trim();
+    if (!name) return [];
+    groupIds.add(group.id);
+    return [{ id: group.id, name }];
+  });
+  for (const item of record.timeline) {
+    if (!groupIds.has(item.groupId)) delete item.groupId;
+  }
   record.staffing ||= [];
   record.approvals ||= [];
   record.links ||= [];
@@ -308,7 +319,7 @@ const server = createServer(async (request, response) => {
       if (input.id !== undefined && Number(input.id) !== id) { sendJson(response, 400, { error: "Resource id does not match request path" }); return; }
       const patch = {};
       if (input.release && typeof input.release === "object") patch.release = input.release;
-      for (const key of ["timeline", "staffing", "approvals", "links"]) {
+      for (const key of ["timeline", "timelineGroups", "staffing", "approvals", "links"]) {
         if (input[key] !== undefined) {
           if (!Array.isArray(input[key])) { sendJson(response, 400, { error: `Invalid ${key} data` }); return; }
           patch[key] = input[key];

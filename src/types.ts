@@ -3,6 +3,7 @@ export type TimelinePlan = "本線" | "コンチプラン";
 export type TimelineKind = "作業" | "申請物";
 export type ApprovalStatus = "未申請" | "申請中" | "回付済" | "結了済";
 export type StaffingMode = "現地" | "リモート" | "オンコール" | "その他";
+export type TimelineGroup = { id: number; name: string };
 
 export type TimelineItem = {
   id: number;
@@ -19,6 +20,7 @@ export type TimelineItem = {
   approvalId?: number;
   resourceLinkId?: number;
   successorIds?: number[];
+  groupId?: number;
 };
 
 export type ApprovalItem = {
@@ -73,6 +75,7 @@ export type ReleaseWork = {
     updatedAt: string;
   };
   timeline: TimelineItem[];
+  timelineGroups?: TimelineGroup[];
   staffing: StaffingAssignment[];
   approvals: ApprovalItem[];
   links: ResourceLink[];

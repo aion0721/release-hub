@@ -125,8 +125,8 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(app, /onOpenPreview\(\{ type: "timeline", item \}\)/);
   assert.match(app, /className="gantt-action-header">操作/);
   assert.match(app, /className="gantt-action-cell"/);
-  assert.match(app, /<GanttChart onReorder=\{onReorderTimeline\}/);
-  assert.match(app, /onReorder\(item\.id, target\.id, item\.plan, target\.position\)/);
+  assert.match(app, /<GanttChart [^>]*onReorder=\{onReorderTimeline\}/);
+  assert.match(app, /onReorder\(item\.id, target\.id, item\.plan, target\.position, target\.groupId\)/);
   assert.match(app, /content: String\(values\.content/);
   const detailHeaderSource = app.slice(app.indexOf('function WorkDetail'), app.indexOf('<div id="overview"'));
   assert.match(detailHeaderSource, /loading \? "更新中" : "更新"/);
@@ -201,6 +201,24 @@ test("timeline dependencies persist and discard duplicate, dangling and cyclic e
   });
   assert.equal(removed.response.status, 200);
   assert.deepEqual(removed.body.timeline.map((item) => item.successorIds), [[2], [], []]);
+});
+
+test("timeline groups and membership persist with timeline order", async (context) => {
+  const baseUrl = await startServer(context);
+  const created = await createRelease(baseUrl);
+  assert.deepEqual(created.timelineGroups, []);
+  const timelineGroups = [{ id: 1, name: "GroupA" }, { id: 2, name: "GroupB" }];
+  const work = { title: "作業", startAt: "2026-08-01T22:00", endAt: "2026-08-01T22:30" };
+  const saved = await patchRelease(baseUrl, created.id, { timelineGroups, timeline: [
+    { ...work, id: 2, groupId: 1 }, { ...work, id: 1, groupId: 1, successorIds: [2] }, { ...work, id: 3, groupId: 999 },
+  ] });
+  assert.equal(saved.response.status, 200);
+  const { body } = await requestJson(`${baseUrl}/v2/releases/${created.id}`);
+  assert.deepEqual(body.timelineGroups, timelineGroups);
+  assert.deepEqual(body.timeline.map(({ id, groupId }) => [id, groupId]), [[2, 1], [1, 1], [3, undefined]]);
+  assert.deepEqual(body.timeline[1].successorIds, [2]);
+  const partial = await patchRelease(baseUrl, created.id, { approvals: [] });
+  assert.deepEqual(partial.body.timelineGroups, timelineGroups);
 });
 
 test("GitHub Pages workflow builds the demo with required deployment settings", async () => {

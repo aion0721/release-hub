@@ -97,7 +97,9 @@ export async function createReleaseCopy(draft: ReleaseWork) {
 export async function saveReleaseWork(work: ReleaseWork, section: ReleaseWorkSection) {
   const body = section === "release"
     ? { id: work.release.id, release: work.release }
-    : { id: work.release.id, [section]: work[section] };
+    : section === "timeline"
+      ? { id: work.release.id, timeline: work.timeline, timelineGroups: work.timelineGroups ?? [] }
+      : { id: work.release.id, [section]: work[section] };
   const saved = await request<ReleaseRecord>(`${releasesPath}/${work.release.id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },

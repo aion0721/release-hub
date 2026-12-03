@@ -93,6 +93,7 @@ light-api-serverへ保存する単位は、トップレベルIDを持つ `Releas
 - `timeline.kind`は「作業」または「申請物」。旧データで未設定の場合はSPAとローカル互換APIが「作業」として扱う。
 - `timeline.title`は作業タイトル、`timeline.content`は任意入力の内容で、旧データのcontent未設定は空文字として扱う。
 - `timeline[].successorIds`は同じリリースの後続明細IDの配列。旧データの未設定は空配列とし、存在しない明細、重複、自己参照、循環を正規化で除外する。
+- `timelineGroups`は同じリリースの作業グループの配列（`{ id, name }`）。`timeline[].groupId`は任意の所属先ID。グループとタイムチャートは同じPATCHで保存する。項番は画面の表示順に従って計算する。
 - `staffing[].workMode`は現地／リモート／オンコール／その他。未設定時はlocationにオンコールを含めばオンコール、リモートまたは在宅を含めばリモート、それ以外は現地として正規化する。locationが空の場合はworkModeを補完する。
 - `timeline.approvalId`はkindが「申請物」の場合だけ保持する任意の申請物IDで、未選択またはkindが「作業」の場合は省略する。
 - `timeline.resourceLinkId`はkindが「作業」の場合だけ保持する任意の手順書・関連リンクIDで、未選択またはkindが「申請物」の場合は省略する。
