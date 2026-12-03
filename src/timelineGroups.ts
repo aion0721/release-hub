@@ -1,5 +1,16 @@
 import type { TimelineGroup, TimelineItem } from "./types";
 
+// Neighboring hash buckets use distant hues, so names such as GroupA and GroupB are easier to distinguish.
+const groupHues = Array.from({ length: 30 }, (_, index) => ((index * 13) % 30) * 12);
+
+export function timelineGroupHue(name: string) {
+  let hash = 2166136261;
+  for (const char of name.trim().normalize("NFC")) {
+    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 16777619);
+  }
+  return groupHues[(hash >>> 0) % groupHues.length];
+}
+
 export function timelineSections(items: TimelineItem[], groups: TimelineGroup[]) {
   const byGroup = new Map<number, TimelineItem[]>(groups.map((group) => [group.id, []]));
   const ungrouped: TimelineItem[] = [];

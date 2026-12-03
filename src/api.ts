@@ -5,7 +5,7 @@ const apiBase = configuredBase.replace(/\/$/, "");
 const releasesPath = "/v2/releases";
 const categoriesPath = "/v2/categories";
 
-export type ReleaseWorkSection = "release" | "timeline" | "staffing" | "approvals" | "links";
+export type ReleaseWorkSection = "release" | "timeline" | "timelineGroups" | "staffing" | "approvals" | "links";
 
 type RequestErrorMessages = {
   notFound?: string;
@@ -97,15 +97,18 @@ export async function createReleaseCopy(draft: ReleaseWork) {
 export async function saveReleaseWork(work: ReleaseWork, section: ReleaseWorkSection) {
   const body = section === "release"
     ? { id: work.release.id, release: work.release }
-    : section === "timeline"
-      ? { id: work.release.id, timeline: work.timeline, timelineGroups: work.timelineGroups ?? [] }
+    : section === "timelineGroups"
+      ? { id: work.release.id, timelineGroups: work.timelineGroups ?? [] }
       : { id: work.release.id, [section]: work[section] };
   const saved = await request<ReleaseRecord>(`${releasesPath}/${work.release.id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-  }, { notFound: "対象の作業が見つかりません" });
-  const expectedGroups = section === "timeline" ? work.timelineGroups ?? [] : [];
+  }, {
+    notFound: "対象の作業が見つかりません",
+    failed: section === "timelineGroups" ? "作業グループを保存できませんでした。Release Hub同梱のAPIを使用している場合は、最新版をご確認ください。" : undefined,
+  });
+  const expectedGroups = section === "timelineGroups" ? work.timelineGroups ?? [] : [];
   if (expectedGroups.length) {
     const containsGroups = (record: ReleaseWork) => Array.isArray(record.timelineGroups) &&
       expectedGroups.every((group) => record.timelineGroups?.some(({ id, name }) => id === group.id && name === group.name));

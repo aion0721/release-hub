@@ -128,7 +128,7 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(app, /onOpenPreview\(\{ type: "timeline", item \}\)/);
   assert.match(app, /className="gantt-action-header">操作/);
   assert.match(app, /className="gantt-action-cell"/);
-  assert.match(app, /<GanttChart [^>]*onReorder=\{onReorderTimeline\}/);
+  assert.match(app, /<GanttChart [^\n]*onReorder=\{onReorderTimeline\}/);
   assert.match(app, /onReorder\(item\.id, target\.id, item\.plan, target\.position, target\.groupId\)/);
   assert.match(app, /content: String\(values\.content/);
   const detailHeaderSource = app.slice(app.indexOf('function WorkDetail'), app.indexOf('<div id="overview"'));
@@ -145,7 +145,7 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(apiClient, /ReleaseWorkSection/);
   assert.match(apiClient, /method: "PATCH"/);
   assert.match(app, /const save = saveQueueRef\.current\.then/);
-  assert.match(app, /const error = await commit\(\{ \.\.\.current, timelineGroups:/);
+  assert.match(app, /const error = await commit\(\{ \.\.\.current, timelineGroups \}, "timelineGroups"\)/);
   assert.match(app, /Timelineが空になる保存を安全のため中止しました/);
   assert.match(apiClient, /summaryFromRecord/);
   assert.match(apiClient, /createReleaseCopy/);
@@ -224,6 +224,13 @@ test("timeline groups and membership persist with timeline order", async (contex
   assert.deepEqual(body.timeline.map(({ component }) => component), ["APサーバ", "", ""]);
   const partial = await patchRelease(baseUrl, created.id, { approvals: [] });
   assert.deepEqual(partial.body.timelineGroups, timelineGroups);
+  const renamed = await patchRelease(baseUrl, created.id, {
+    timelineGroups: [timelineGroups[1], { id: 1, name: "事前準備" }],
+  });
+  assert.equal(renamed.response.status, 200);
+  assert.deepEqual(renamed.body.timelineGroups.map((group) => group.id), [2, 1]);
+  assert.equal(renamed.body.timelineGroups[1].name, "事前準備");
+  assert.deepEqual(renamed.body.timeline, body.timeline);
 });
 
 test("group save detects when a compatible API silently drops a new group", async (context) => {
@@ -244,9 +251,20 @@ test("group save detects when a compatible API silently drops a new group", asyn
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   });
   const { saveReleaseWork } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
-  await assert.rejects(saveReleaseWork(work, "timeline"), /APIに作業グループが保存されませんでした/);
+  await assert.rejects(saveReleaseWork(work, "timelineGroups"), /APIに作業グループが保存されませんでした/);
   groupsInStorage = [group];
-  assert.deepEqual((await saveReleaseWork(work, "timeline")).timelineGroups, [group]);
+  assert.deepEqual((await saveReleaseWork(work, "timelineGroups")).timelineGroups, [group]);
+});
+
+test("group name selects a stable color from the 30-color palette", async () => {
+  const source = await readFile(new URL("../src/timelineGroups.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  const { timelineGroupHue } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  assert.equal(timelineGroupHue(" GroupA "), timelineGroupHue("GroupA"));
+  assert.equal(timelineGroupHue("ガント"), timelineGroupHue("カ\u3099ント"));
+  assert.equal(new Set(Array.from({ length: 300 }, (_, i) => timelineGroupHue(`Group${i}`))).size, 30);
 });
 
 test("GitHub Pages workflow builds the demo with required deployment settings", async () => {
