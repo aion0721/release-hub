@@ -5,7 +5,7 @@ const apiBase = configuredBase.replace(/\/$/, "");
 const releasesPath = "/v2/releases";
 const categoriesPath = "/v2/categories";
 
-export type ReleaseWorkSection = "release" | "timeline" | "timelineGroups" | "staffing" | "approvals" | "links";
+export type ReleaseWorkSection = "release" | "timeline" | "timelineGroups" | "staffing" | "serverStates" | "approvals" | "links";
 
 type RequestErrorMessages = {
   notFound?: string;
@@ -35,6 +35,7 @@ function workFromRecord(record: ReleaseRecord): ReleaseWork {
     release: { ...release, id, projectNumber: release.projectNumber || version || "" },
     timeline: work.timeline ?? [],
     staffing: work.staffing ?? [],
+    serverStates: work.serverStates ?? [],
     approvals: work.approvals ?? [],
     links: work.links ?? [],
   };
@@ -79,6 +80,7 @@ export async function createReleaseWork(input: CreateReleaseInput) {
     },
     timeline: [],
     staffing: [],
+    serverStates: [],
     approvals: [],
     links: [],
   };
@@ -97,8 +99,8 @@ export async function createReleaseCopy(draft: ReleaseWork) {
 export async function saveReleaseWork(work: ReleaseWork, section: ReleaseWorkSection) {
   const body = section === "release"
     ? { id: work.release.id, release: work.release }
-    : section === "timelineGroups"
-      ? { id: work.release.id, timelineGroups: work.timelineGroups ?? [] }
+    : section === "timelineGroups" || section === "serverStates"
+      ? { id: work.release.id, [section]: work[section] ?? [] }
       : { id: work.release.id, [section]: work[section] };
   const saved = await request<ReleaseRecord>(`${releasesPath}/${work.release.id}`, {
     method: "PATCH",
@@ -106,7 +108,9 @@ export async function saveReleaseWork(work: ReleaseWork, section: ReleaseWorkSec
     body: JSON.stringify(body),
   }, {
     notFound: "対象の作業が見つかりません",
-    failed: section === "timelineGroups" ? "作業グループを保存できませんでした。Release Hub同梱のAPIを使用している場合は、最新版をご確認ください。" : undefined,
+    failed: section === "timelineGroups" || section === "serverStates"
+      ? `${section === "timelineGroups" ? "作業グループ" : "サーバ状態"}を保存できませんでした。Release Hub同梱のAPIを使用している場合は、最新版をご確認ください。`
+      : undefined,
   });
   const expectedGroups = section === "timelineGroups" ? work.timelineGroups ?? [] : [];
   if (expectedGroups.length) {
@@ -116,6 +120,18 @@ export async function saveReleaseWork(work: ReleaseWork, section: ReleaseWorkSec
       const reloaded = await fetchReleaseWork(work.release.id);
       if (containsGroups(reloaded)) return reloaded;
       throw new Error("APIに作業グループが保存されませんでした。Release Hub同梱のAPIを使用している場合は、最新版に更新してください。");
+    }
+  }
+  if (section === "serverStates") {
+    const expected = work.serverStates ?? [];
+    const matchesStates = (record: ReleaseRecord) => Array.isArray(record.serverStates) &&
+      record.serverStates.length === expected.length && expected.every((period) =>
+        record.serverStates?.some((item) => item.id === period.id && item.component === period.component &&
+          item.status === period.status && item.startAt === period.startAt && item.endAt === period.endAt));
+    if (!matchesStates(saved)) {
+      const reloaded = await request<ReleaseRecord>(`${releasesPath}/${work.release.id}`);
+      if (matchesStates(reloaded)) return workFromRecord(reloaded);
+      throw new Error("APIでサーバ状態の保存を確認できませんでした。APIのバージョンをご確認ください。");
     }
   }
   return workFromRecord(saved);

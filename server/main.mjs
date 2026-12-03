@@ -95,6 +95,15 @@ function normalizeRecord(record) {
     if (!groupIds.has(item.groupId)) delete item.groupId;
   }
   record.staffing ||= [];
+  record.serverStates = (Array.isArray(record.serverStates) ? record.serverStates : []).flatMap((period) => {
+    if (!Number.isSafeInteger(period?.id) || period.id <= 0) return [];
+    const component = typeof period.component === "string" ? period.component.trim() : "";
+    const status = typeof period.status === "string" ? period.status.trim() : "";
+    const startAt = typeof period.startAt === "string" ? period.startAt.replace(" ", "T") : "";
+    const endAt = typeof period.endAt === "string" ? period.endAt.replace(" ", "T") : "";
+    if (!component || !status || !Number.isFinite(Date.parse(startAt)) || !Number.isFinite(Date.parse(endAt)) || Date.parse(endAt) <= Date.parse(startAt)) return [];
+    return [{ id: period.id, component, status, startAt, endAt }];
+  });
   record.approvals ||= [];
   record.links ||= [];
   record.approvals = record.approvals.map((item) => ({ ...item, note: String(item.note || "") }));
@@ -320,7 +329,7 @@ const server = createServer(async (request, response) => {
       if (input.id !== undefined && Number(input.id) !== id) { sendJson(response, 400, { error: "Resource id does not match request path" }); return; }
       const patch = {};
       if (input.release && typeof input.release === "object") patch.release = input.release;
-      for (const key of ["timeline", "timelineGroups", "staffing", "approvals", "links"]) {
+      for (const key of ["timeline", "timelineGroups", "staffing", "serverStates", "approvals", "links"]) {
         if (input[key] !== undefined) {
           if (!Array.isArray(input[key])) { sendJson(response, 400, { error: `Invalid ${key} data` }); return; }
           patch[key] = input[key];

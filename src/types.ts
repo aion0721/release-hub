@@ -4,6 +4,7 @@ export type TimelineKind = "作業" | "申請物";
 export type ApprovalStatus = "未申請" | "申請中" | "回付済" | "結了済";
 export type StaffingMode = "現地" | "リモート" | "オンコール" | "その他";
 export type TimelineGroup = { id: number; name: string };
+export type ServerStatePeriod = { id: number; component: string; status: string; startAt: string; endAt: string };
 
 export type TimelineItem = {
   id: number;
@@ -78,6 +79,7 @@ export type ReleaseWork = {
   timeline: TimelineItem[];
   timelineGroups?: TimelineGroup[];
   staffing: StaffingAssignment[];
+  serverStates?: ServerStatePeriod[];
   approvals: ApprovalItem[];
   links: ResourceLink[];
 };

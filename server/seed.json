@@ -21,6 +21,10 @@
         { "id": 5, "startAt": "2026-07-24T23:00", "endAt": "2026-07-24T23:15", "title": "完了判定・周知", "content": "結果を記録して関係者へ完了を連絡する", "owner": "田中", "status": "未着手", "plan": "本線" }
       ],
       "timelineGroups": [],
+      "serverStates": [
+        { "id": 1, "component": "APサーバ", "status": "PP停止", "startAt": "2026-07-24T22:00", "endAt": "2026-07-24T22:30" },
+        { "id": 2, "component": "APサーバ", "status": "PP起動", "startAt": "2026-07-24T22:30", "endAt": "2026-07-24T23:00" }
+      ],
       "staffing": [
         { "id": 1, "name": "佐藤", "phone": "090-1234-5678", "startAt": "2026-07-24T09:00", "endAt": "2026-07-24T17:00", "workMode": "現地", "location": "名古屋", "note": "現地対応" },
         { "id": 2, "name": "田中", "phone": "080-1234-5678", "startAt": "2026-07-24T21:00", "endAt": "2026-07-25T01:00", "workMode": "オンコール", "location": "オンコール", "note": "一次連絡先" }

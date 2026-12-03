@@ -124,6 +124,10 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(app, /name="resourceLinkId"/);
   assert.match(app, /name="component" list="timeline-component-options"/);
   assert.match(app, /list="system-filter-options"/);
+  assert.match(app, /searchParams\.get\("systemid"\)/);
+  assert.match(app, /useState\(systemFilterFromUrl\)/);
+  assert.match(app, /searchParams\.set\("systemid", query\)/);
+  assert.match(app, /searchParams\.delete\("systemid"\)/);
   assert.match(app, /list="project-filter-options"/);
   assert.match(app, /onOpenPreview\(\{ type: "timeline", item \}\)/);
   assert.match(app, /className="gantt-action-header">操作/);
@@ -265,6 +269,57 @@ test("group name selects a stable color from the 30-color palette", async () => 
   assert.equal(timelineGroupHue(" GroupA "), timelineGroupHue("GroupA"));
   assert.equal(timelineGroupHue("ガント"), timelineGroupHue("カ\u3099ント"));
   assert.equal(new Set(Array.from({ length: 300 }, (_, i) => timelineGroupHue(`Group${i}`))).size, 30);
+});
+
+test("server state schedules persist consecutive and overnight intervals independently", async (context) => {
+  const baseUrl = await startServer(context);
+  const { id } = await createRelease(baseUrl);
+  const periods = [
+    { id: 1, component: "APサーバ", status: "PP停止", startAt: "2026-08-01T23:00", endAt: "2026-08-02T00:00" },
+    { id: 2, component: "APサーバ", status: "PP起動", startAt: "2026-08-02T00:00", endAt: "2026-08-02T01:00" },
+  ];
+  const saved = await patchRelease(baseUrl, id, { serverStates: periods });
+  assert.equal(saved.response.status, 200);
+  assert.deepEqual(saved.body.serverStates, periods);
+  const partial = await patchRelease(baseUrl, id, { approvals: [] });
+  assert.deepEqual(partial.body.serverStates, periods);
+  assert.deepEqual((await requestJson(`${baseUrl}/v2/releases/${id}`)).body.serverStates, periods);
+  assert.deepEqual((await patchRelease(baseUrl, id, { serverStates: [] })).body.serverStates, []);
+});
+
+test("server state overlap allows adjacent ranges and different components", async () => {
+  const source = await readFile(new URL("../src/serverStates.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  const { overlapsServerState } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const period = { id: 1, component: "AP", startAt: "2026-08-01T23:00", endAt: "2026-08-02T00:00" };
+  assert.equal(overlapsServerState([period], { ...period, id: 2, component: "ap" }), true);
+  assert.equal(overlapsServerState([period], { ...period, id: 2, startAt: period.endAt, endAt: "2026-08-02T01:00" }), false);
+  assert.equal(overlapsServerState([period], { ...period, id: 2, component: "DB" }), false);
+});
+
+test("CSV exports all release sections and escapes free text", async () => {
+  const compilerOptions = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 };
+  const asModule = (source) => `data:text/javascript;base64,${Buffer.from(ts.transpileModule(source, { compilerOptions }).outputText).toString("base64")}`;
+  const groups = await readFile(new URL("../src/timelineGroups.ts", import.meta.url), "utf8");
+  const csv = await readFile(new URL("../src/releaseCsv.ts", import.meta.url), "utf8");
+  const { buildReleaseCsv } = await import(asModule(csv.replace('"./timelineGroups"', JSON.stringify(asModule(groups)))));
+  const seed = JSON.parse(await readFile(new URL("../server/seed.json", import.meta.url), "utf8"));
+  const work = Array.isArray(seed) ? seed[0] : seed.releases[0];
+  work.timeline[0].content = '停止,再開\n"確認"';
+  work.timeline[0].title = "=1+1";
+  work.timelineGroups = [{ id: 1, name: "GroupA" }];
+  work.timeline[0].groupId = 1;
+  const result = buildReleaseCsv(work);
+  assert.equal(result.charCodeAt(0), 0xfeff);
+  for (const kind of ["リリース", "作業グループ", "作業明細", "サーバ状態", "当日体制", "申請物", "関連リンク"]) {
+    assert.ok(result.includes(`"${kind}","`), kind);
+  }
+  assert.ok(result.includes('"PP停止"'));
+  assert.ok(result.includes('"GroupA-1"'));
+  assert.ok(result.includes('"停止,再開\n""確認"""'));
+  assert.ok(result.includes(`"'=1+1"`));
 });
 
 test("GitHub Pages workflow builds the demo with required deployment settings", async () => {
