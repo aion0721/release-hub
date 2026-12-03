@@ -181,6 +181,26 @@ test("partial release updates preserve timeline and other detail arrays", async 
   assert.equal(reloaded.body.approvals[0].note, "");
 });
 
+test("timeline dependencies persist and discard duplicate, dangling and cyclic edges", async (context) => {
+  const baseUrl = await startServer(context);
+  const created = await createRelease(baseUrl);
+  const timeline = [
+    { id: 1, successorIds: [2, 3, 2, 1, 999] },
+    { id: 2, successorIds: [3] },
+    { id: 3, successorIds: [1] },
+    { id: 4 },
+  ].map((item) => ({ title: "作業", startAt: "2026-08-01T22:00", endAt: "2026-08-01T22:30", ...item }));
+  const saved = await patchRelease(baseUrl, created.id, { timeline });
+  assert.equal(saved.response.status, 200);
+  const reloaded = await requestJson(`${baseUrl}/v2/releases/${created.id}`);
+  assert.deepEqual(reloaded.body.timeline.map((item) => item.successorIds), [[2, 3], [3], [], []]);
+  const removed = await patchRelease(baseUrl, created.id, {
+    timeline: reloaded.body.timeline.filter((item) => item.id !== 3),
+  });
+  assert.equal(removed.response.status, 200);
+  assert.deepEqual(removed.body.timeline.map((item) => item.successorIds), [[2], [], []]);
+});
+
 test("GitHub Pages workflow builds the demo with required deployment settings", async () => {
   const workflow = await readFile(new URL("../.github/workflows/pages.yml", import.meta.url), "utf8");
   assert.match(workflow, /branches: \[main\]/);

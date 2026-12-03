@@ -328,6 +328,22 @@ footer { padding:18px 2px 0; color:#96a0ad; font-size:9px; text-align:right; }
 .gantt-legend i { width:16px; height:5px; border-radius:4px; }
 .gantt-legend i.planned { background:#75869a; }
 .gantt-legend i.actual { background:#12a875; }
+.gantt-chart { position:relative; }
+.gantt-dependency-layer { position:absolute; inset:0; width:100%; height:100%; z-index:4; pointer-events:none; color:#2563a7; }
+.gantt-dependency-layer > path,.gantt-dependency-layer > line { fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; }
+.gantt-dependency-layer marker path { fill:currentColor; }
+.gantt-dependency-layer > line { stroke-dasharray:4 3; stroke-width:2; }
+.gantt-dependency-layer .valid { color:#087454; stroke:currentColor; }
+.gantt-dependency-layer circle { fill:#fff; stroke-width:2; }
+.gantt-dependency-layer .invalid { stroke:#ba394b; }
+.gantt-dependency-handle { position:absolute; top:37px; z-index:5; translate:-50% 0; width:20px; height:20px; display:grid; place-items:center; padding:0; border:0; background:transparent; cursor:crosshair; touch-action:none; }
+.gantt-dependency-handle::before { content:""; width:9px; height:9px; border:2px solid #2563a7; border-radius:50%; background:#fff; }
+.gantt-dependency-handle:hover::before,.gantt-dependency-handle:focus-visible::before { background:#2563a7; }
+.gantt-dependency-handle:disabled { opacity:.5; cursor:wait; }
+.successor-options { display:grid; gap:7px; max-height:160px; overflow:auto; padding:2px; }
+.modal .successor-options label { display:grid; grid-template-columns:auto 1fr; align-items:start; gap:8px; cursor:pointer; }
+.modal .successor-options input { width:auto; margin:0; accent-color:#2563a7; }
+.successor-options label:has(input:disabled) { opacity:.65; }
 .gantt-row { display:contents; }
 .gantt-label { min-height:56px; position:sticky; left:0; z-index:8; display:grid; align-content:center; gap:3px; padding:8px 14px 8px 22px; border-bottom:1px solid #edf1f5; background:#fff; }
 .gantt-label-detail { width:100%; display:grid; gap:3px; padding:0; border:0; color:inherit; background:transparent; text-align:left; cursor:pointer; }

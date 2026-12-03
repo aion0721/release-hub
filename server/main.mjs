@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizeDependencies } from "./timeline-dependencies.mjs";
 
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = join(projectRoot, "dist");
@@ -148,6 +149,7 @@ function normalizeTimeline(work) {
     delete item.time;
     delete item.endTime;
   }
+  work.timeline = normalizeDependencies(work.timeline);
 }
 
 function normalizeStaffing(work) {

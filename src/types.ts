@@ -18,6 +18,7 @@ export type TimelineItem = {
   kind?: TimelineKind;
   approvalId?: number;
   resourceLinkId?: number;
+  successorIds?: number[];
 };
 
 export type ApprovalItem = {

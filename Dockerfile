@@ -5,6 +5,7 @@ RUN npm ci --ignore-scripts
 COPY index.html tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts ./
 COPY public ./public
 COPY src ./src
+COPY server/timeline-dependencies.* ./server/
 RUN npm run build
 
 FROM node:22-alpine AS runtime
