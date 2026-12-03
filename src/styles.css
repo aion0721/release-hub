@@ -350,6 +350,14 @@ footer { padding:18px 2px 0; color:#96a0ad; font-size:9px; text-align:right; }
 .gantt-label-detail:hover strong { color:#1f5bb3; }
 .gantt-label-detail:focus-visible { border-radius:4px; outline:2px solid #79a9e8; outline-offset:2px; }
 .gantt-label-detail:disabled { cursor:wait; opacity:.65; }
+.gantt-label.gantt-label-reorderable { padding-left:40px; }
+.gantt-row-handle { position:absolute; top:50%; left:8px; translate:0 -50%; width:26px; height:30px; padding:0; border:1px solid transparent; border-radius:5px; color:#5b6f85; background:transparent; font-size:14px; line-height:1; cursor:grab; touch-action:none; user-select:none; }
+.gantt-row-handle:hover,.gantt-row-handle:focus-visible { border-color:#bdd1e7; background:#eff5fc; }
+.gantt-row-handle:active { cursor:grabbing; }
+.gantt-row-handle:disabled { opacity:.45; cursor:wait; }
+.gantt-row-moving > .gantt-label,.gantt-row-moving > .gantt-action-cell { background:#edf4fc; }
+.gantt-row[data-insertion="before"] > div { box-shadow:inset 0 3px #3177bc; }
+.gantt-row[data-insertion="after"] > div { box-shadow:inset 0 -3px #3177bc; }
 .gantt-label strong { overflow:hidden; color:#26384f; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
 .gantt-label small { color:#8a97a8; font-size:9px; }
 .staffing-gantt-label { display:flex; align-items:center; gap:8px; }

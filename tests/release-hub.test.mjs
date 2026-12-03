@@ -125,6 +125,8 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(app, /onOpenPreview\(\{ type: "timeline", item \}\)/);
   assert.match(app, /className="gantt-action-header">操作/);
   assert.match(app, /className="gantt-action-cell"/);
+  assert.match(app, /<GanttChart onReorder=\{onReorderTimeline\}/);
+  assert.match(app, /onReorder\(item\.id, target\.id, item\.plan, target\.position\)/);
   assert.match(app, /content: String\(values\.content/);
   const detailHeaderSource = app.slice(app.indexOf('function WorkDetail'), app.indexOf('<div id="overview"'));
   assert.match(detailHeaderSource, /loading \? "更新中" : "更新"/);

@@ -415,7 +415,7 @@ export default function App() {
     setEditTarget(null);
   }
 
-  function reorderTimeline(sourceId: number, targetId: number | null, targetPlan: TimelinePlan) {
+  const reorderTimeline: TimelineReorder = (sourceId, targetId, targetPlan, position = "before") => {
     const current = selectedRef.current;
     if (!current) return;
     const sourceIndex = current.timeline.findIndex((item) => item.id === sourceId);
@@ -431,10 +431,11 @@ export default function App() {
     } else {
       const targetIndex = timeline.findIndex((item) => item.id === targetId);
       if (targetIndex < 0) return;
-      timeline.splice(targetIndex, 0, updated);
+      timeline.splice(targetIndex + (position === "after" ? 1 : 0), 0, updated);
     }
+    if (source.plan === targetPlan && timeline.every((item, index) => item.id === current.timeline[index].id)) return;
     commit({ ...current, timeline }, "timeline");
-  }
+  };
 
   function updateTimelineTime(id: number, startAt: string, endAt: string) {
     const current = selectedRef.current;
@@ -803,7 +804,7 @@ function WorkRows({ works, loading, onOpen }: { works: ReleaseSummary[]; loading
   </button>)}</>;
 }
 
-function WorkDetail({ work, loading, saving, onBack, onRefresh, onCopy, onDelete, onOpenModal, onOpenEditor, onOpenPreview, onConnectTimeline, onReorderTimeline, onUpdateTimelineTime, onUpdateStaffingTime, onUpdateTimelineStatus, onUpdateApprovalStatus }: { work: ReleaseWork; loading: boolean; saving: boolean; onBack: () => void; onRefresh: () => void; onCopy: () => void; onDelete: () => void; onOpenModal: (type: ModalType) => void; onOpenEditor: (target: EditTarget) => void; onOpenPreview: (preview: PreviewItem) => void; onConnectTimeline: (sourceId: number, targetId: number) => void; onReorderTimeline: (sourceId: number, targetId: number | null, targetPlan: TimelinePlan) => void; onUpdateTimelineTime: (id: number, startAt: string, endAt: string) => void; onUpdateStaffingTime: (id: number, startAt: string, endAt: string) => void; onUpdateTimelineStatus: (id: number, action: "start" | "complete") => void; onUpdateApprovalStatus: (id: number, status: ApprovalStatus) => void }) {
+function WorkDetail({ work, loading, saving, onBack, onRefresh, onCopy, onDelete, onOpenModal, onOpenEditor, onOpenPreview, onConnectTimeline, onReorderTimeline, onUpdateTimelineTime, onUpdateStaffingTime, onUpdateTimelineStatus, onUpdateApprovalStatus }: { work: ReleaseWork; loading: boolean; saving: boolean; onBack: () => void; onRefresh: () => void; onCopy: () => void; onDelete: () => void; onOpenModal: (type: ModalType) => void; onOpenEditor: (target: EditTarget) => void; onOpenPreview: (preview: PreviewItem) => void; onConnectTimeline: (sourceId: number, targetId: number) => void; onReorderTimeline: TimelineReorder; onUpdateTimelineTime: (id: number, startAt: string, endAt: string) => void; onUpdateStaffingTime: (id: number, startAt: string, endAt: string) => void; onUpdateTimelineStatus: (id: number, action: "start" | "complete") => void; onUpdateApprovalStatus: (id: number, status: ApprovalStatus) => void }) {
   const [timelineView, setTimelineView] = useState<"list" | "gantt">("gantt");
   const [shareState, setShareState] = useState<"idle" | "copied" | "failed">("idle");
   const progress = useMemo(() => work.timeline.length ? Math.round((work.timeline.filter((item) => item.status === "完了").length / work.timeline.length) * 100) : 0, [work.timeline]);
@@ -824,12 +825,14 @@ function WorkDetail({ work, loading, saving, onBack, onRefresh, onCopy, onDelete
     <header className="topbar"><div><button className="back-button" onClick={onBack}>‹ 作業一覧</button><span className="eyebrow">RELEASE CONTROL CENTER</span><h1>{work.release.name}</h1></div><div className="top-actions"><span className={`live-dot ${saving ? "saving" : ""}`} /><span>{saving ? "保存中" : "共有済み"}</span><button className="ghost-button" onClick={onRefresh} disabled={loading || saving}>↻ {loading ? "更新中" : "更新"}</button><button className="ghost-button" onClick={() => void copyShareUrl()}>↗ {shareState === "copied" ? "URLをコピーしました" : shareState === "failed" ? "コピーできませんでした" : "共有URLをコピー"}</button><button className="ghost-button" onClick={onCopy} disabled={loading || saving}>⧉ 作業をコピー</button><button className="danger-button" onClick={onDelete} disabled={loading || saving}>作業を削除</button><button className="ghost-button" onClick={() => onOpenEditor({ type: "work", item: work.release })}>作業情報を編集</button></div></header>
     <div id="overview" className="release-banner"><div className="release-main"><span className="status-pill">{work.release.status}</span><h2>{work.release.projectNumber || "プロジェクト番号未設定"}</h2><p><span className="system-id-badge">{work.release.systemId}</span>{work.release.environment} 環境</p></div><div className="release-meta"><div><span>実施日時</span><strong>{work.release.releaseDate}</strong></div><div><span>責任者</span><strong>{work.release.manager}</strong></div><div><span>作業進捗</span><strong>{progress}%</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div></div></div>
     <div className="summary-grid"><article className="metric-card"><span className="metric-icon blue">◷</span><div><small>作業項目</small><strong>{work.timeline.length}</strong><em>件</em></div><p>{completed}件 完了</p></article><article className="metric-card"><span className="metric-icon purple">♙</span><div><small>当日体制</small><strong>{work.staffing.length}</strong><em>名</em></div><p>対応メンバー</p></article><article className="metric-card"><span className="metric-icon green">✓</span><div><small>申請・承認</small><strong>{approved}</strong><em>/{work.approvals.length}</em></div><p>結了済み</p></article><article className="metric-card"><span className="metric-icon amber">↗</span><div><small>関連資料</small><strong>{work.links.length}</strong><em>件</em></div><p>すぐにアクセス</p></article></div>
-    <div className="workspace-grid"><section id="timeline" className={`panel timeline-panel ${timelineView === "gantt" ? "gantt-panel" : ""}`}><div className="panel-heading"><div><span className="section-kicker">ALL-IN-ONE</span><h2>タイムチャート</h2><p className="timeline-drag-hint">{timelineView === "list" ? "作業と当日体制を一覧で編集。作業行は上下にドラッグ可能" : "作業と当日体制を同じ時間軸で表示。各バーは5分単位でドラッグ変更。バー下の丸から後続バーへドラッグして接続"}</p></div><div className="panel-actions"><div className="view-switch" aria-label="オールインワン表示"><button className={timelineView === "list" ? "active" : ""} onClick={() => setTimelineView("list")} aria-pressed={timelineView === "list"}>☷ リスト</button><button className={timelineView === "gantt" ? "active" : ""} onClick={() => setTimelineView("gantt")} aria-pressed={timelineView === "gantt"}>▥ ガント</button></div><button className="staffing-button compact-button" onClick={() => onOpenModal("staffing")}>＋ 体制</button><button className="primary-button compact-button" onClick={() => onOpenModal("timeline")}>＋ 作業</button></div></div>{timelineView === "list" ? <AllInOneList items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEditTimeline={(item) => onOpenEditor({ type: "timeline", item })} onEditStaffing={(item) => onOpenEditor({ type: "staffing", item })} onOpenApproval={(item) => onOpenPreview({ type: "approval", item })} onOpenResource={(item) => onOpenPreview({ type: "link", item })} onReorder={onReorderTimeline} onStatusChange={onUpdateTimelineStatus} /> : <GanttChart onConnect={onConnectTimeline} items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEdit={(item) => onOpenEditor({ type: "timeline", item })} onEditStaffing={(item) => onOpenEditor({ type: "staffing", item })} onOpenPreview={onOpenPreview} onTimeChange={onUpdateTimelineTime} onStaffingTimeChange={onUpdateStaffingTime} onStatusChange={onUpdateTimelineStatus} />}</section>
+    <div className="workspace-grid"><section id="timeline" className={`panel timeline-panel ${timelineView === "gantt" ? "gantt-panel" : ""}`}><div className="panel-heading"><div><span className="section-kicker">ALL-IN-ONE</span><h2>タイムチャート</h2><p className="timeline-drag-hint">{timelineView === "list" ? "作業と当日体制を一覧で編集。作業行は上下にドラッグ可能" : "作業名の左の⋮⋮で上下に並べ替え。各バーは5分単位でドラッグ変更。バー下の丸から後続バーへドラッグして接続"}</p></div><div className="panel-actions"><div className="view-switch" aria-label="オールインワン表示"><button className={timelineView === "list" ? "active" : ""} onClick={() => setTimelineView("list")} aria-pressed={timelineView === "list"}>☷ リスト</button><button className={timelineView === "gantt" ? "active" : ""} onClick={() => setTimelineView("gantt")} aria-pressed={timelineView === "gantt"}>▥ ガント</button></div><button className="staffing-button compact-button" onClick={() => onOpenModal("staffing")}>＋ 体制</button><button className="primary-button compact-button" onClick={() => onOpenModal("timeline")}>＋ 作業</button></div></div>{timelineView === "list" ? <AllInOneList items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEditTimeline={(item) => onOpenEditor({ type: "timeline", item })} onEditStaffing={(item) => onOpenEditor({ type: "staffing", item })} onOpenApproval={(item) => onOpenPreview({ type: "approval", item })} onOpenResource={(item) => onOpenPreview({ type: "link", item })} onReorder={onReorderTimeline} onStatusChange={onUpdateTimelineStatus} /> : <GanttChart onReorder={onReorderTimeline} onConnect={onConnectTimeline} items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEdit={(item) => onOpenEditor({ type: "timeline", item })} onEditStaffing={(item) => onOpenEditor({ type: "staffing", item })} onOpenPreview={onOpenPreview} onTimeChange={onUpdateTimelineTime} onStaffingTimeChange={onUpdateStaffingTime} onStatusChange={onUpdateTimelineStatus} />}</section>
       <section id="approvals" className="panel approvals-panel"><div className="panel-heading"><div><span className="section-kicker">APPROVALS</span><h2>申請物一覧</h2></div><button className="ghost-button" onClick={() => onOpenModal("approval")}>＋ 追加</button></div><div className="approval-list">{work.approvals.map((item) => <article key={item.id} className="approval-row"><button type="button" className="approval-detail-button" onClick={() => onOpenPreview({ type: "approval", item })} aria-label={`${item.title}の詳細を開く`}><span className={`approval-status-icon status-${item.status}`} aria-hidden="true">{item.status === "未申請" ? "○" : item.status === "申請中" ? "↗" : item.status === "回付済" ? "⇢" : "✓"}</span><span><strong>{item.title}</strong><small>{item.category ? <b className="approval-category-badge">{item.category}</b> : null}{item.owner}・期限 {formatDueDate(item.due)}</small>{item.note && <small className="item-note">備考：{item.note}</small>}</span><span className="external-link">詳細 ›</span></button><div className="approval-quick-actions"><select value={item.status} onChange={(event) => onUpdateApprovalStatus(item.id, event.target.value as ApprovalStatus)} disabled={loading || saving} aria-label={`${item.title}のステータス`}><option>未申請</option><option>申請中</option><option>回付済</option><option>結了済</option></select>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer">開く ↗</a> : <span>URL未登録</span>}</div></article>)}{!work.approvals.length && <p className="section-empty">まだ申請物はありません</p>}</div></section></div>
     <section id="links" className="panel links-panel"><div className="panel-heading"><div><span className="section-kicker">RESOURCES</span><h2>手順書・関連リンク</h2></div><button className="ghost-button" onClick={() => onOpenModal("link")}>＋ 追加</button></div><div className="link-grid">{work.links.map((item) => <article key={item.id} className="link-card"><button type="button" className="link-card-detail" onClick={() => onOpenPreview({ type: "link", item })} aria-label={`${item.title}の詳細を開く`}><span className="doc-icon">▤</span><span><small>{item.category}</small><strong>{item.title}</strong><p>{item.description}</p>{item.note && <p className="item-note">備考：{item.note}</p>}</span><b>›</b></button>{item.url ? <a className="link-direct-button" href={item.url} target="_blank" rel="noopener noreferrer">そのまま開く ↗</a> : <span className="link-direct-button disabled">URL未登録</span>}</article>)}</div>{!work.links.length && <p className="section-empty links-empty">まだリンクはありません</p>}</section>
     <footer>最終更新：{work.release.updatedAt || "未更新"} ・ {work.release.updatedBy}</footer>
   </>;
 }
+
+type TimelineReorder = (sourceId: number, targetId: number | null, targetPlan: TimelinePlan, position?: "before" | "after") => void;
 
 function linkedApproval(item: TimelineItem, approvals: ApprovalItem[]) {
   return item.kind === "申請物" && item.approvalId ? approvals.find((approval) => approval.id === item.approvalId) : undefined;
@@ -909,8 +912,11 @@ function AllInOneList({ items, assignments, approvals, links, disabled, onEditTi
 
 type GanttDrag = { id: number; itemType: "timeline" | "staffing"; mode: "move" | "start" | "end"; pointerId: number; originX: number; start: number; end: number; currentStart: number; currentEnd: number; laneWidth: number; moved: boolean };
 
-function GanttChart({ items, assignments, approvals, links, disabled, onEdit, onEditStaffing, onOpenPreview, onConnect, onTimeChange, onStaffingTimeChange, onStatusChange }: { items: TimelineItem[]; assignments: StaffingAssignment[]; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEdit: (item: TimelineItem) => void; onEditStaffing: (item: StaffingAssignment) => void; onOpenPreview: (preview: PreviewItem) => void; onConnect: (sourceId: number, targetId: number) => void; onTimeChange: (id: number, startAt: string, endAt: string) => void; onStaffingTimeChange: (id: number, startAt: string, endAt: string) => void; onStatusChange: (id: number, action: "start" | "complete") => void }) {
+function GanttChart({ items, assignments, approvals, links, disabled, onEdit, onEditStaffing, onOpenPreview, onConnect, onReorder, onTimeChange, onStaffingTimeChange, onStatusChange }: { items: TimelineItem[]; assignments: StaffingAssignment[]; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEdit: (item: TimelineItem) => void; onEditStaffing: (item: StaffingAssignment) => void; onOpenPreview: (preview: PreviewItem) => void; onReorder: TimelineReorder; onConnect: (sourceId: number, targetId: number) => void; onTimeChange: (id: number, startAt: string, endAt: string) => void; onStaffingTimeChange: (id: number, startAt: string, endAt: string) => void; onStatusChange: (id: number, action: "start" | "complete") => void }) {
   const chartRef = useRef<HTMLDivElement>(null);
+  const rowDrag = useRef<{ id: number; pointerId: number } | null>(null);
+  const [movingRow, setMovingRow] = useState<number | null>(null);
+  const [insertion, setInsertion] = useState<{ id: number; position: "before" | "after" } | null>(null);
   const dragRef = useRef<GanttDrag | null>(null);
   const suppressClickRef = useRef(false);
   const lockedRangeRef = useRef<{ start: number; end: number } | null>(null);
@@ -940,6 +946,24 @@ function GanttChart({ items, assignments, approvals, links, disabled, onEdit, on
   const ticks = Array.from({ length: Math.floor(duration / 60) + 1 }, (_, index) => rangeStart + index * 60);
   const currentTimeVisible = currentMinute >= rangeStart && currentMinute <= rangeEnd;
   const currentTimeLeft = `${((currentMinute - rangeStart) / duration) * 100}%`;
+
+  function rowInsertion(event: ReactPointerEvent<HTMLButtonElement>) {
+    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-gantt-reorder-row]");
+    if (!row || !chartRef.current?.contains(row)) return null;
+    const id = Number(row.dataset.ganttReorderRow);
+    const label = row.querySelector(".gantt-label");
+    if (id === rowDrag.current?.id || !label) return null;
+    const rect = label.getBoundingClientRect();
+    const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    return { id, position } as const;
+  }
+
+  function clearRowDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (rowDrag.current?.pointerId !== event.pointerId) return;
+    rowDrag.current = null;
+    setMovingRow(null);
+    setInsertion(null);
+  }
 
   function draftKey(itemType: GanttDrag["itemType"], id: number) {
     return `${itemType}-${id}`;
@@ -998,15 +1022,43 @@ function GanttChart({ items, assignments, approvals, links, disabled, onEdit, on
     <GanttDependencyLayer {...dependencies.layer} />
     <div className="gantt-corner">作業・メンバー</div><div className="gantt-action-header">操作</div><div className="gantt-axis">{ticks.map((tick) => <span key={tick} style={{ left: `${((tick - rangeStart) / duration) * 100}%` }}>{formatMinutes(tick)}</span>)}{currentTimeVisible ? <i className="gantt-now-marker" style={{ left: currentTimeLeft }}><b>現在 {formatMinutes(currentMinute)}</b></i> : <em className="gantt-now-outside">現在 {formatMinutes(currentMinute)}（表示範囲外）</em>}</div>
     <div className="gantt-section-label"><span className="operation-icon work">◷</span>作業</div><div className="gantt-section-action" aria-hidden="true" /><div className="gantt-section-line"><span>WORK</span><div className="gantt-legend"><i className="planned" />予定<i className="actual" />実績</div></div>
-    {ranges.map(({ item, start: savedStart, end: savedEnd, actualStart, actualEnd }) => {
+    {ranges.map(({ item, start: savedStart, end: savedEnd, actualStart, actualEnd }, index) => {
       const draft = draftTimes[draftKey("timeline", item.id)];
       const start = draft?.start ?? savedStart;
       const end = draft?.end ?? savedEnd;
       const dragging = dragRef.current?.itemType === "timeline" && dragRef.current.id === item.id;
       const approval = linkedApproval(item, approvals);
       const resource = linkedResource(item, links);
-      return <div className="gantt-row" key={item.id}>
-        <div className="gantt-label">
+      return <div className={`gantt-row ${movingRow === item.id ? "gantt-row-moving" : ""}`} key={item.id}
+        data-gantt-reorder-row={item.id} data-insertion={insertion?.id === item.id ? insertion.position : undefined}>
+        <div className={`gantt-label ${items.length > 1 ? "gantt-label-reorderable" : ""}`}>
+          {items.length > 1 && <button type="button" className="gantt-row-handle" disabled={disabled}
+            aria-label={`${item.title}を並べ替え`} title="上下にドラッグ、または矢印キーで並べ替え"
+            onPointerDown={(event) => {
+              if (disabled || event.button !== 0 || rowDrag.current) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              rowDrag.current = { id: item.id, pointerId: event.pointerId };
+              setMovingRow(item.id);
+            }}
+            onPointerMove={(event) => {
+              if (rowDrag.current?.pointerId === event.pointerId) setInsertion(rowInsertion(event));
+            }}
+            onPointerUp={(event) => {
+              if (rowDrag.current?.pointerId !== event.pointerId) return;
+              const target = rowInsertion(event);
+              clearRowDrag(event);
+              if (!disabled && target) onReorder(item.id, target.id, item.plan, target.position);
+            }}
+            onPointerCancel={clearRowDrag}
+            onLostPointerCapture={clearRowDrag}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+              event.preventDefault();
+              const up = event.key === "ArrowUp";
+              const neighbor = items[index + (up ? -1 : 1)];
+              if (neighbor) onReorder(item.id, neighbor.id, item.plan, up ? "before" : "after");
+            }}
+          >⋮⋮</button>}
           <button type="button" className="gantt-label-detail" onClick={() => onOpenPreview({ type: "timeline", item })} disabled={disabled} aria-label={`${item.title}の明細を表示`}>
             <strong><b className={`timeline-kind kind-${item.kind || "作業"}`}>{item.kind || "作業"}</b>{item.title}</strong>
             {item.content && <small className="timeline-content">{item.content}</small>}
