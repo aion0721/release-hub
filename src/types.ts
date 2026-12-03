@@ -13,6 +13,7 @@ export type TimelineItem = {
   actualEndAt?: string;
   title: string;
   content: string;
+  component?: string;
   owner: string;
   status: TimelineStatus;
   plan: TimelinePlan;

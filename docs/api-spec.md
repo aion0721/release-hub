@@ -92,6 +92,7 @@ light-api-serverへ保存する単位は、トップレベルIDを持つ `Releas
 - `release.projectNumber`は任意で、未設定時は空文字を保存する。旧`release.version`はSPAとローカル互換APIがprojectNumberへ移行し、versionは削除する。
 - `timeline.kind`は「作業」または「申請物」。旧データで未設定の場合はSPAとローカル互換APIが「作業」として扱う。
 - `timeline.title`は作業タイトル、`timeline.content`は任意入力の内容で、旧データのcontent未設定は空文字として扱う。
+- `timeline[].component`は任意の対象コンポーネント名（例：APサーバ）。前後の空白を除き、未設定は空文字として扱う。
 - `timeline[].successorIds`は同じリリースの後続明細IDの配列。旧データの未設定は空配列とし、存在しない明細、重複、自己参照、循環を正規化で除外する。
 - `timelineGroups`は同じリリースの作業グループの配列（`{ id, name }`）。`timeline[].groupId`は任意の所属先ID。グループとタイムチャートは同じPATCHで保存する。項番は画面の表示順に従って計算する。
 - `staffing[].workMode`は現地／リモート／オンコール／その他。未設定時はlocationにオンコールを含めばオンコール、リモートまたは在宅を含めばリモート、それ以外は現地として正規化する。locationが空の場合はworkModeを補完する。

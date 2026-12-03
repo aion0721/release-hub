@@ -136,6 +136,7 @@ function normalizeTimeline(work) {
     item.plan ||= "本線";
     item.kind ||= "作業";
     item.content ||= "";
+    item.component = typeof item.component === "string" ? item.component.trim() : "";
     if (item.kind === "申請物" && Number.isInteger(Number(item.approvalId)) && Number(item.approvalId) > 0) item.approvalId = Number(item.approvalId);
     else delete item.approvalId;
     if (item.kind === "作業" && Number.isInteger(Number(item.resourceLinkId)) && Number(item.resourceLinkId) > 0) item.resourceLinkId = Number(item.resourceLinkId);

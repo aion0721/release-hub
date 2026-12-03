@@ -120,6 +120,7 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(app, /updateTimelineStatus/);
   assert.match(app, /name="approvalId"/);
   assert.match(app, /name="resourceLinkId"/);
+  assert.match(app, /name="component" list="timeline-component-options"/);
   assert.match(app, /list="system-filter-options"/);
   assert.match(app, /list="project-filter-options"/);
   assert.match(app, /onOpenPreview\(\{ type: "timeline", item \}\)/);
@@ -210,13 +211,14 @@ test("timeline groups and membership persist with timeline order", async (contex
   const timelineGroups = [{ id: 1, name: "GroupA" }, { id: 2, name: "GroupB" }];
   const work = { title: "作業", startAt: "2026-08-01T22:00", endAt: "2026-08-01T22:30" };
   const saved = await patchRelease(baseUrl, created.id, { timelineGroups, timeline: [
-    { ...work, id: 2, groupId: 1 }, { ...work, id: 1, groupId: 1, successorIds: [2] }, { ...work, id: 3, groupId: 999 },
+    { ...work, id: 2, groupId: 1, component: " APサーバ " }, { ...work, id: 1, groupId: 1, successorIds: [2] }, { ...work, id: 3, groupId: 999 },
   ] });
   assert.equal(saved.response.status, 200);
   const { body } = await requestJson(`${baseUrl}/v2/releases/${created.id}`);
   assert.deepEqual(body.timelineGroups, timelineGroups);
   assert.deepEqual(body.timeline.map(({ id, groupId }) => [id, groupId]), [[2, 1], [1, 1], [3, undefined]]);
   assert.deepEqual(body.timeline[1].successorIds, [2]);
+  assert.deepEqual(body.timeline.map(({ component }) => component), ["APサーバ", "", ""]);
   const partial = await patchRelease(baseUrl, created.id, { approvals: [] });
   assert.deepEqual(partial.body.timelineGroups, timelineGroups);
 });

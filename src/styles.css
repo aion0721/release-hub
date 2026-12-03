@@ -139,6 +139,7 @@ button.nav-item { width:100%; border:0; background:transparent; text-align:left;
 .task { display:grid; gap:4px; padding-left:7px; }
 .task strong,.approval-row strong { font-size:12px; }
 .timeline-content { overflow:hidden; color:#5f6f82!important; text-overflow:ellipsis; white-space:nowrap; }
+.task .timeline-component,.gantt-label .timeline-component { overflow:hidden; color:#315f92; font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
 .timeline-approval-link { justify-self:start; padding:2px 6px; border:0; border-radius:4px; color:#75500d!important; background:#fff2d6; font:inherit; font-weight:800; cursor:pointer; }
 .timeline-approval-link:hover { background:#ffe6ad; }
 .timeline-resource-link { justify-self:start; padding:2px 6px; border:0; border-radius:4px; color:#246244!important; background:#e8f7ef; font:inherit; font-weight:800; cursor:pointer; }
@@ -374,7 +375,7 @@ footer { padding:18px 2px 0; color:#96a0ad; font-size:9px; text-align:right; }
 .timeline-edit-modal .time-fieldset { min-width:0; }
 .timeline-time-fields { display:grid; gap:10px; }
 @media(min-width:800px) {
-  .timeline-edit-modal .timeline-main-fields { grid-template-columns:minmax(0,3fr) minmax(0,1fr); }
+  .timeline-edit-modal .timeline-main-fields { grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)); }
   .timeline-edit-modal .timeline-classification,.timeline-edit-modal .planned-time-fields { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .timeline-edit-modal .successor-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
