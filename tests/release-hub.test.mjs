@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import ts from "typescript";
+import { setTimelineDependencies } from "../server/timeline-dependencies.mjs";
 
 async function startServer(context, prepareDataDir) {
   const dataDir = await mkdtemp(join(tmpdir(), "release-hub-test-"));
@@ -189,6 +190,17 @@ test("partial release updates preserve timeline and other detail arrays", async 
   assert.equal(reloaded.body.timeline.length, 1);
   assert.equal(reloaded.body.approvals.length, 1);
   assert.equal(reloaded.body.approvals[0].note, "");
+});
+
+test("timeline dependency edits update incoming and outgoing edges atomically", () => {
+  const original = [{ id: 1, successorIds: [2, 4] }, { id: 2, successorIds: [3] }, { id: 3 }, { id: 4 }];
+  const edited = setTimelineDependencies(original, 2, [4, 4], [3]);
+  assert.deepEqual(edited.map((item) => item.successorIds ?? []), [[4], [3], [], [2]]);
+  assert.deepEqual(original[0].successorIds, [2, 4]);
+  assert.equal(setTimelineDependencies(original, 2, [3], [3]), null);
+  assert.equal(setTimelineDependencies(original, 2, [2], []), null);
+  assert.equal(setTimelineDependencies(original, 2, [999], []), null);
+  assert.deepEqual(setTimelineDependencies(original, 2, [3], [1]).map((item) => item.successorIds ?? []), [[4], [1], [2], []]);
 });
 
 test("timeline dependencies persist and discard duplicate, dangling and cyclic edges", async (context) => {

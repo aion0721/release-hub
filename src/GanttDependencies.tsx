@@ -3,18 +3,20 @@ import { createsDependencyCycle } from "../server/timeline-dependencies.mjs";
 import type { TimelineItem } from "./types";
 
 type Point = { x: number; y: number };
-type Anchor = { start: Point; end: Point };
-type Draft = { sourceId: number; point: Point; targetId: number | null; valid: boolean };
+type Direction = "predecessor" | "successor";
+type Anchor = { start: Point; end: Point; predecessor: Point; successor: Point };
+type Draft = { itemId: number; direction: Direction; point: Point; targetId: number | null; valid: boolean };
 type LayerProps = { items: TimelineItem[]; anchors: Map<number, Anchor>; draft: Draft | null };
 
 export function GanttDependencyLayer({ items, anchors, draft }: LayerProps) {
   const arrowId = useId();
-  const origin = draft && anchors.get(draft.sourceId)?.end;
-  const destination = draft?.targetId === null ? undefined : anchors.get(draft?.targetId ?? -1)?.start;
+  const origin = draft && anchors.get(draft.itemId)?.[draft.direction];
+  const destination = draft && draft.targetId !== null
+    ? anchors.get(draft.targetId)?.[draft.direction === "predecessor" ? "end" : "start"] : undefined;
   return <svg className="gantt-dependency-layer" aria-hidden="true">
     <defs><marker id={arrowId} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 8 4 L 0 8 Z" /></marker></defs>
     {items.flatMap((item) => (item.successorIds ?? []).map((id) => {
-      const start = anchors.get(item.id)?.end;
+      const start = anchors.get(item.id)?.successor;
       const end = anchors.get(id)?.start;
       if (!start || !end) return null;
       return <path key={`${item.id}-${id}`} data-dependency={`${item.id}-${id}`}
@@ -52,7 +54,9 @@ export function useGanttDependencies(
         const y = rect.top - bounds.top;
         return [Number(bar.dataset.dependencyBar), {
           start: { x: rect.left - bounds.left, y: y + rect.height / 2 },
-          end: { x: rect.right - bounds.left, y: y + rect.height + 10 },
+          end: { x: rect.right - bounds.left, y: y + rect.height / 2 },
+          predecessor: { x: rect.left - bounds.left - 10, y: y + rect.height + 10 },
+          successor: { x: rect.right - bounds.left + 10, y: y + rect.height + 10 },
         }];
       })));
     };
@@ -63,21 +67,25 @@ export function useGanttDependencies(
     return () => observer.disconnect();
   }, [chartRef, items, draftTimes]);
 
-  function locate(event: PointerEvent<HTMLButtonElement>, item: TimelineItem): Draft | null {
+  function locate(event: PointerEvent<HTMLButtonElement>, item: TimelineItem, direction: Direction): Draft | null {
     const chart = chartRef.current;
     if (!chart) return null;
     const rect = chart.getBoundingClientRect();
     const bar = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-dependency-bar]");
     const targetId = bar && chart.contains(bar) ? Number(bar.dataset.dependencyBar) : null;
+    const [sourceId, successorId] = direction === "predecessor" ? [targetId, item.id] : [item.id, targetId];
+    const source = items.find(({ id }) => id === sourceId);
     return {
-      sourceId: item.id,
+      itemId: item.id,
+      direction,
       point: { x: Math.max(0, Math.min(rect.width, event.clientX - rect.left)), y: Math.max(0, Math.min(rect.height, event.clientY - rect.top)) },
       targetId,
-      valid: targetId !== null && !item.successorIds?.includes(targetId) && !createsDependencyCycle(items, item.id, targetId),
+      valid: Boolean(source && successorId !== null && !source.successorIds?.includes(successorId) &&
+        !createsDependencyCycle(items, source.id, successorId)),
     };
   }
 
-  function handle(item: TimelineItem, onEdit: (item: TimelineItem) => void) {
+  function handle(item: TimelineItem, direction: Direction, onEdit: (item: TimelineItem) => void) {
     function cancel(event: PointerEvent<HTMLButtonElement>) {
       if (drag.current?.pointerId !== event.pointerId) return;
       suppressClick.current = drag.current.moved;
@@ -95,13 +103,16 @@ export function useGanttDependencies(
         const active = drag.current;
         if (!active || active.pointerId !== event.pointerId) return;
         active.moved ||= Math.hypot(event.clientX - active.origin.x, event.clientY - active.origin.y) >= 4;
-        if (active.moved) setDraft(locate(event, item));
+        if (active.moved) setDraft(locate(event, item, direction));
       },
       onPointerUp(event: PointerEvent<HTMLButtonElement>) {
         if (drag.current?.pointerId !== event.pointerId) return;
-        const result = drag.current.moved ? locate(event, item) : null;
+        const result = drag.current.moved ? locate(event, item, direction) : null;
         cancel(event);
-        if (!disabled && result?.valid && result.targetId !== null) onConnect(item.id, result.targetId);
+        if (!disabled && result?.valid && result.targetId !== null) {
+          if (direction === "predecessor") onConnect(result.targetId, item.id);
+          else onConnect(item.id, result.targetId);
+        }
       },
       onPointerCancel: cancel,
       onLostPointerCapture: cancel,
