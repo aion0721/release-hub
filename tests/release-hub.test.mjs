@@ -138,6 +138,7 @@ test("SPA contains editable release-operation controls", async () => {
   assert.match(app, /content: String\(values\.content/);
   const detailHeaderSource = app.slice(app.indexOf('function WorkDetail'), app.indexOf('<div id="overview"'));
   assert.match(detailHeaderSource, /loading \? "更新中" : "更新"/);
+  assert.match(detailHeaderSource, /release-edit-banner[\s\S]*読み取り専用で表示中[\s\S]*更新して編集/);
   assert.doesNotMatch(detailHeaderSource, /作業明細を追加/);
   assert.match(app, /approvalCategoryAdminFromUrl/);
   assert.match(app, /list="approval-category-options"/);

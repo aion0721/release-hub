@@ -38,8 +38,16 @@ button.nav-item { width:100%; border:0; background:transparent; text-align:left;
 .top-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; color:#64748b; font-size:12px; }
 .top-actions .ghost-button { border:1px solid #ced8e5; background:#fff; box-shadow:0 2px 6px #17395f0a; }
 .top-actions .ghost-button:hover { border-color:#9fb3ca; background:#f7faff; }
-.live-dot { width:8px; height:8px; border-radius:50%; background:#22c55e; box-shadow:0 0 0 4px #dcfce7; }
-.live-dot.saving { background:#f59e0b; box-shadow:0 0 0 4px #fef3c7; }
+.release-detail-header { margin-bottom:18px; }
+.release-detail-header .topbar { margin-bottom:14px; }
+.release-edit-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; padding:12px 16px; border:1px solid #bfdbfe; border-left:4px solid #366bb4; border-radius:8px; background:#eff6ff; color:#244870; }
+.release-edit-banner.editing { border-color:#b9e0cb; border-left-color:#248359; background:#edf9f2; color:#1f6145; }
+.release-edit-banner-copy { flex:1 1 270px; min-width:0; }
+.release-edit-banner strong { display:block; font-size:14px; }
+.release-edit-banner p { margin:3px 0 0; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+.release-edit-banner button { min-height:36px; margin:0; white-space:nowrap; }
+.release-edit-banner button:focus-visible { outline:2px solid #1e5dc5; outline-offset:2px; }
+.release-edit-banner button:disabled { opacity:.6; cursor:wait; transform:none; }
 .primary-button,.ghost-button { border:0; border-radius:8px; font-weight:700; cursor:pointer; transition:.18s ease; }
 .primary-button { margin-left:12px; padding:10px 15px; background:#1e5dc5; color:white; box-shadow:0 4px 10px #1e5dc528; }
 .primary-button:hover { background:#174ca5; transform:translateY(-1px); }
@@ -421,8 +429,6 @@ footer { padding:18px 2px 0; color:#96a0ad; font-size:9px; text-align:right; }
 .gantt-bar-content:active { cursor:grabbing; }
 .gantt-chart.readonly .gantt-bar-content,.gantt-chart.readonly .staffing-gantt-content { cursor:pointer; }
 .gantt-chart.readonly .gantt-resize-handle { display:none; }
-.live-dot.readonly { background:#8996a7; box-shadow:none; }
-.edit-mode-notice { margin:-6px 0 14px; color:#425f7d; font-size:12px; }
 .gantt-bar span { display:block; overflow:hidden; font-size:9px; font-weight:800; text-overflow:ellipsis; white-space:nowrap; }
 .gantt-resize-handle { position:absolute; top:0; bottom:0; z-index:2; width:8px; padding:0; border:0; background:#ffffff24; cursor:ew-resize; touch-action:none; }
 .gantt-resize-handle::after { content:""; position:absolute; top:8px; bottom:8px; left:3px; width:2px; border-radius:2px; background:#ffffffb8; }
