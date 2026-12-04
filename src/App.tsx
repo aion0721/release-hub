@@ -6,10 +6,11 @@ import { sampleWork } from "./sampleData";
 import type { ApprovalItem, ApprovalStatus, Category, CreateReleaseInput, ReleaseSummary, ReleaseWork, ResourceLink, ServerStatePeriod, StaffingAssignment, StaffingMode, TimelineGroup, TimelineItem, TimelineKind, TimelinePlan, TimelineStatus } from "./types";
 import { downloadReleaseCsv } from "./releaseCsv";
 import { overlapsServerState, serverStateLanes } from "./serverStates";
+import { isEditSessionActive, startEditSession, type EditSession } from "./editSession";
 import { timelineGroupHue, timelineNumbers, timelineSections } from "./timelineGroups";
 
 type ModalType = "work" | "staffing" | "serverState" | "timeline" | "timelineGroup" | "approval" | "link";
-type PreviewItem = { type: "timeline"; item: TimelineItem } | { type: "staffing"; item: StaffingAssignment } | { type: "approval"; item: ApprovalItem } | { type: "link"; item: ResourceLink };
+type PreviewItem = { type: "timeline"; item: TimelineItem } | { type: "staffing"; item: StaffingAssignment } | { type: "approval"; item: ApprovalItem } | { type: "link"; item: ResourceLink } | { type: "serverState"; item: ServerStatePeriod };
 type EditTarget =
   | { type: "work"; item: ReleaseWork["release"] }
   | { type: "timeline"; item: TimelineItem }
@@ -169,6 +170,84 @@ export default function App() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [detailDeleteTarget, setDetailDeleteTarget] = useState<DetailTarget | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [editSession, setEditSession] = useState<EditSession | null>(null);
+  const editSessionRef = useRef<EditSession | null>(null);
+  const editRequestRef = useRef(0);
+  const [startingEdit, setStartingEdit] = useState(false);
+  const [editNotice, setEditNotice] = useState("");
+  const editable = isEditSessionActive(editSession, selected?.release.id);
+
+  const leaveEditMode = useCallback((notice = "") => {
+    editRequestRef.current += 1;
+    editSessionRef.current = null;
+    setEditSession(null);
+    setStartingEdit(false);
+    setEditNotice(notice);
+    setModal(null);
+    setEditTarget(null);
+    setFormError("");
+    setPreview(null);
+    setCopyOpen(false);
+    setDeleteConfirmOpen(false);
+    setDetailDeleteTarget(null);
+  }, []);
+
+  useEffect(() => {
+    if (!editSession) return;
+    const expire = () => {
+      if (editSessionRef.current === editSession && Date.now() >= editSession.expiresAt) {
+        leaveEditMode("30分間保存がなかったため、読み取り専用に戻りました。");
+      }
+    };
+    const timer = window.setTimeout(expire, Math.max(0, editSession.expiresAt - Date.now()));
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", expire);
+    };
+  }, [editSession, leaveEditMode]);
+
+  function renewEditing(releaseId: number) {
+    if (!isEditSessionActive(editSessionRef.current, releaseId)) return;
+    const session = startEditSession(releaseId);
+    editSessionRef.current = session;
+    setEditSession(session);
+  }
+
+  function canWrite(releaseId = selectedRef.current?.release.id) {
+    if (isEditSessionActive(editSessionRef.current, releaseId)) return true;
+    if (editSessionRef.current) leaveEditMode("編集の有効時間が過ぎたため、読み取り専用に戻りました。");
+    return false;
+  }
+
+  async function beginEditing() {
+    const id = selectedRef.current?.release.id;
+    if (!id || loading || saving || startingEdit || pendingSaveCountRef.current > 0) return;
+    const requestId = ++editRequestRef.current;
+    setStartingEdit(true);
+    setEditNotice("");
+    try {
+      const work = demoMode ? demoWorksRef.current.find((item) => item.release.id === id) : await fetchReleaseWork(id);
+      if (editRequestRef.current !== requestId || selectedRef.current?.release.id !== id) return;
+      if (!work) throw new Error("対象の作業が見つかりません。");
+      const latest = normalizeWork(work);
+      selectedRef.current = latest;
+      setSelected(latest);
+      setSummaries((current) => current.map((summary) => summary.id === id ? toSummary(latest) : summary));
+      setError("");
+      setPreview(null);
+      const session = startEditSession(id);
+      editSessionRef.current = session;
+      setEditSession(session);
+    } catch (reason) {
+      if (editRequestRef.current === requestId) {
+        const message = reason instanceof Error ? reason.message : "作業を更新できませんでした。";
+        setEditNotice(`最新データを取得できませんでした。読み取り専用のままです。 ${message}`);
+      }
+    } finally {
+      if (editRequestRef.current === requestId) setStartingEdit(false);
+    }
+  }
 
   useEffect(() => {
     if (modal || !addedGroup || selected?.release.id !== addedGroup.releaseId) return;
@@ -204,6 +283,7 @@ export default function App() {
 
   useEffect(() => {
     const showFromUrl = () => {
+      leaveEditMode();
       if (approvalCategoryAdminFromUrl()) {
         setSelected(null);
         setAdminOpen(true);
@@ -217,7 +297,7 @@ export default function App() {
     showFromUrl();
     window.addEventListener("popstate", showFromUrl);
     return () => window.removeEventListener("popstate", showFromUrl);
-  }, []);
+  }, [leaveEditMode]);
 
   useEffect(() => {
     if (!showSplash) return;
@@ -230,6 +310,7 @@ export default function App() {
   }, [showSplash]);
 
   async function openWork(id: number, historyMode: HistoryMode = "push") {
+    leaveEditMode();
     setAdminOpen(false);
     setLoading(true);
     if (demoMode) {
@@ -258,6 +339,7 @@ export default function App() {
   }
 
   function showList(historyMode: HistoryMode = "push") {
+    leaveEditMode();
     setSelected(null);
     setAdminOpen(false);
     if (historyMode !== "none") updateReleaseUrl(null, historyMode);
@@ -265,6 +347,7 @@ export default function App() {
   }
 
   function showApprovalCategoryAdmin(historyMode: HistoryMode = "push") {
+    leaveEditMode();
     setSelected(null);
     setAdminOpen(true);
     if (historyMode !== "none") updateApprovalCategoryAdminUrl(historyMode);
@@ -344,6 +427,7 @@ export default function App() {
   }
 
   async function commit(nextWork: ReleaseWork, section: ReleaseWorkSection, allowEmptyTimeline = false): Promise<string | null> {
+    if (!canWrite(nextWork.release.id)) return "読み取り専用です。「更新して編集」から編集を開始してください。";
     const previous = selectedRef.current;
     if (!previous || previous.release.id !== nextWork.release.id) return "作業が切り替わったため保存できませんでした。";
     const consolidated: ReleaseWork = section === "release" ? { ...previous, release: nextWork.release }
@@ -368,6 +452,7 @@ export default function App() {
       setDemoWorks((current) => current.map((work) => work.release.id === stamped.release.id ? stamped : work));
       setSummaries((current) => current.map((summary) => summary.id === stamped.release.id ? toSummary(stamped) : summary));
       setError("");
+      renewEditing(stamped.release.id);
       return null;
     }
     const saveId = ++latestSaveIdRef.current;
@@ -376,6 +461,7 @@ export default function App() {
     const save = saveQueueRef.current.then(async () => {
       try {
         const saved = normalizeWork(await saveReleaseWork(stamped, section));
+        renewEditing(stamped.release.id);
         if (saveId === latestSaveIdRef.current && selectedRef.current?.release.id === saved.release.id) {
           selectedRef.current = saved;
           setSelected(saved);
@@ -408,7 +494,7 @@ export default function App() {
   }
 
   async function deleteSelectedWork() {
-    if (!selected) return;
+    if (!selected || !canWrite(selected.release.id)) return;
     const id = selected.release.id;
     if (demoMode) {
       setDemoWorks((current) => current.filter((work) => work.release.id !== id));
@@ -433,12 +519,14 @@ export default function App() {
   }
 
   function openModal(type: ModalType) {
+    if ((selectedRef.current || type !== "work") && !canWrite()) return;
     setFormError("");
     setEditTarget(null);
     setModal(type);
   }
 
   function openEditor(target: EditTarget) {
+    if (!canWrite()) return;
     setFormError("");
     setPreview(null);
     setEditTarget(target);
@@ -540,6 +628,7 @@ export default function App() {
   }
 
   function requestDetailDelete(target: DetailTarget) {
+    if (!canWrite()) return;
     setPreview(null);
     closeModal();
     setDetailDeleteTarget(target);
@@ -559,7 +648,7 @@ export default function App() {
   function deleteDetail() {
     const target = detailDeleteTarget;
     const current = selectedRef.current;
-    if (!target || !current) return;
+    if (!target || !current || !canWrite(current.release.id)) return;
     setDetailDeleteTarget(null);
     if (target.type === "timeline") {
       const timeline = normalizeDependencies(current.timeline.filter((item) => item.id !== target.item.id));
@@ -587,7 +676,7 @@ export default function App() {
 
   async function submitCopy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) return;
+    if (!selected || !canWrite(selected.release.id)) return;
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
     const input: CreateReleaseInput = {
       systemId: String(values.systemId),
@@ -603,6 +692,7 @@ export default function App() {
       const created = { ...draft, release: { ...draft.release, id, updatedBy: "GitHub Pages Demo" } };
       setDemoWorks((current) => [created, ...current]);
       setSummaries((current) => [toSummary(created), ...current]);
+      leaveEditMode();
       setSelected(created);
       setCopyOpen(false);
       updateReleaseUrl(id, "push");
@@ -614,6 +704,7 @@ export default function App() {
     try {
       const created = normalizeWork(await createReleaseCopy(draft));
       setSummaries((current) => [toSummary(created), ...current]);
+      leaveEditMode();
       setSelected(created);
       setCopyOpen(false);
       updateReleaseUrl(created.release.id, "push");
@@ -629,6 +720,7 @@ export default function App() {
   async function submitItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!modal) return;
+    if ((modal !== "work" || editTarget?.type === "work") && !canWrite()) return;
     const formData = new FormData(event.currentTarget);
     const values = Object.fromEntries(formData.entries());
 
@@ -799,13 +891,13 @@ export default function App() {
         {adminOpen ? (
           <ApprovalCategoryAdmin categories={approvalCategories} saving={categorySaving} error={categoryError} onBack={() => showList()} onCreate={addApprovalCategory} onSave={updateApprovalCategory} onDelete={removeApprovalCategory} />
         ) : selected ? (
-          <WorkDetail work={selected} loading={loading} saving={saving} onBack={() => showList()} onRefresh={() => void openWork(selected.release.id, "none")} onCopy={() => setCopyOpen(true)} onDelete={() => setDeleteConfirmOpen(true)} onOpenModal={openModal} onOpenEditor={openEditor} onOpenPreview={setPreview} onMoveGroup={moveTimelineGroup} onConnectTimeline={connectTimeline} onReorderTimeline={reorderTimeline} onUpdateTimelineTime={updateTimelineTime} onUpdateServerStateTime={updateServerStateTime} onUpdateStaffingTime={updateStaffingTime} onUpdateTimelineStatus={updateTimelineStatus} onUpdateApprovalStatus={updateApprovalStatus} />
+          <WorkDetail editable={editable} startingEdit={startingEdit} editNotice={editNotice} editSession={editSession} onBeginEditing={() => void beginEditing()} onEndEditing={() => leaveEditMode()} work={selected} loading={loading} saving={saving} onBack={() => showList()} onRefresh={() => void openWork(selected.release.id, "none")} onCopy={() => setCopyOpen(true)} onDelete={() => setDeleteConfirmOpen(true)} onOpenModal={openModal} onOpenEditor={openEditor} onOpenPreview={setPreview} onMoveGroup={moveTimelineGroup} onConnectTimeline={connectTimeline} onReorderTimeline={reorderTimeline} onUpdateTimelineTime={updateTimelineTime} onUpdateServerStateTime={updateServerStateTime} onUpdateStaffingTime={updateStaffingTime} onUpdateTimelineStatus={updateTimelineStatus} onUpdateApprovalStatus={updateApprovalStatus} />
         ) : (
           <WorkList summaries={summaries} loading={loading} onCreate={() => openModal("work")} onRefresh={() => void loadSummaries()} onOpen={openWork} />
         )}
       </section>
       {modal && <ItemModal serverStates={selected?.serverStates ?? []} timelineGroups={selected?.timelineGroups ?? []} timelineItems={selected?.timeline ?? []} type={modal} editTarget={editTarget} releaseDate={selected?.release.releaseDate} staffing={selected?.staffing || []} approvals={selected?.approvals || []} links={selected?.links || []} approvalCategories={approvalCategories} formError={formError} saving={saving} onClose={() => { if ((modal !== "timelineGroup" && modal !== "serverState") || pendingSaveCountRef.current === 0) closeModal(); }} onSubmit={submitItem} onRequestDelete={requestDetailDelete} />}
-      {preview && <PreviewModal timelineItems={selected?.timeline ?? []} preview={preview} onClose={() => setPreview(null)} onEdit={(target) => openEditor(target)} onRequestDelete={requestDetailDelete} />}
+      {preview && <PreviewModal editable={editable && !saving} timelineItems={selected?.timeline ?? []} preview={preview} onClose={() => setPreview(null)} onEdit={(target) => openEditor(target)} onRequestDelete={requestDetailDelete} />}
       {copyOpen && selected && <CopyWorkModal work={selected} saving={saving} onClose={() => setCopyOpen(false)} onSubmit={submitCopy} />}
       {deleteConfirmOpen && selected && <DeleteConfirmModal work={selected} saving={saving} onClose={() => setDeleteConfirmOpen(false)} onConfirm={() => void deleteSelectedWork()} />}
       {detailDeleteTarget && <DetailDeleteConfirmModal target={detailDeleteTarget} saving={saving} onClose={() => setDetailDeleteTarget(null)} onConfirm={deleteDetail} />}
@@ -943,9 +1035,14 @@ function WorkRows({ works, loading, onOpen }: { works: ReleaseSummary[]; loading
   </button>)}</>;
 }
 
-function WorkDetail({ work, loading, saving, onBack, onRefresh, onCopy, onDelete, onOpenModal, onOpenEditor, onOpenPreview, onMoveGroup, onConnectTimeline, onReorderTimeline, onUpdateTimelineTime, onUpdateStaffingTime, onUpdateServerStateTime, onUpdateTimelineStatus, onUpdateApprovalStatus }: { work: ReleaseWork; loading: boolean; saving: boolean; onBack: () => void; onRefresh: () => void; onCopy: () => void; onDelete: () => void; onOpenModal: (type: ModalType) => void; onOpenEditor: (target: EditTarget) => void; onOpenPreview: (preview: PreviewItem) => void; onMoveGroup: GroupMove; onConnectTimeline: (sourceId: number, targetId: number) => void; onReorderTimeline: TimelineReorder; onUpdateTimelineTime: (id: number, startAt: string, endAt: string) => void; onUpdateServerStateTime: (id: number, startAt: string, endAt: string) => void; onUpdateStaffingTime: (id: number, startAt: string, endAt: string) => void; onUpdateTimelineStatus: (id: number, action: "start" | "complete") => void; onUpdateApprovalStatus: (id: number, status: ApprovalStatus) => void }) {
+function WorkDetail({ work, editable, startingEdit, editNotice, editSession, onBeginEditing, onEndEditing, loading, saving, onBack, onRefresh, onCopy, onDelete, onOpenModal, onOpenEditor, onOpenPreview, onMoveGroup, onConnectTimeline, onReorderTimeline, onUpdateTimelineTime, onUpdateStaffingTime, onUpdateServerStateTime, onUpdateTimelineStatus, onUpdateApprovalStatus }: { work: ReleaseWork; editable: boolean; startingEdit: boolean; editNotice: string; editSession: EditSession | null; onBeginEditing: () => void; onEndEditing: () => void; loading: boolean; saving: boolean; onBack: () => void; onRefresh: () => void; onCopy: () => void; onDelete: () => void; onOpenModal: (type: ModalType) => void; onOpenEditor: (target: EditTarget) => void; onOpenPreview: (preview: PreviewItem) => void; onMoveGroup: GroupMove; onConnectTimeline: (sourceId: number, targetId: number) => void; onReorderTimeline: TimelineReorder; onUpdateTimelineTime: (id: number, startAt: string, endAt: string) => void; onUpdateServerStateTime: (id: number, startAt: string, endAt: string) => void; onUpdateStaffingTime: (id: number, startAt: string, endAt: string) => void; onUpdateTimelineStatus: (id: number, action: "start" | "complete") => void; onUpdateApprovalStatus: (id: number, status: ApprovalStatus) => void }) {
   const [timelineView, setTimelineView] = useState<"list" | "gantt">("gantt");
   const [shareState, setShareState] = useState<"idle" | "copied" | "failed">("idle");
+  const editDisabled = !editable || loading || saving || startingEdit;
+  function openDetail(item: PreviewItem) {
+    if (editDisabled) onOpenPreview(item);
+    else onOpenEditor(item);
+  }
   const progress = useMemo(() => work.timeline.length ? Math.round((work.timeline.filter((item) => item.status === "完了").length / work.timeline.length) * 100) : 0, [work.timeline]);
   const completed = work.timeline.filter((item) => item.status === "完了").length;
   const approved = work.approvals.filter((item) => item.status === "結了済").length;
@@ -961,12 +1058,13 @@ function WorkDetail({ work, loading, saving, onBack, onRefresh, onCopy, onDelete
     }
   }
   return <>
-    <header className="topbar"><div><button className="back-button" onClick={onBack}>‹ 作業一覧</button><span className="eyebrow">RELEASE CONTROL CENTER</span><h1>{work.release.name}</h1></div><div className="top-actions"><span className={`live-dot ${saving ? "saving" : ""}`} /><span>{saving ? "保存中" : "共有済み"}</span><button className="ghost-button" onClick={onRefresh} disabled={loading || saving}>↻ {loading ? "更新中" : "更新"}</button><button className="ghost-button" onClick={() => void copyShareUrl()}>↗ {shareState === "copied" ? "URLをコピーしました" : shareState === "failed" ? "コピーできませんでした" : "共有URLをコピー"}</button><button className="ghost-button" onClick={() => downloadReleaseCsv(work)} disabled={loading || saving}>CSV出力</button><button className="ghost-button" onClick={onCopy} disabled={loading || saving}>⧉ 作業をコピー</button><button className="danger-button" onClick={onDelete} disabled={loading || saving}>作業を削除</button><button className="ghost-button" onClick={() => onOpenEditor({ type: "work", item: work.release })}>作業情報を編集</button></div></header>
+    <header className="topbar"><div><button className="back-button" onClick={onBack}>‹ 作業一覧</button><span className="eyebrow">RELEASE CONTROL CENTER</span><h1>{work.release.name}</h1></div><div className="top-actions"><span className={`live-dot ${saving ? "saving" : editable ? "" : "readonly"}`} /><span>{saving ? "保存中" : editable ? "編集中" : "読み取り専用"}</span><button className="ghost-button" onClick={onRefresh} disabled={loading || saving || startingEdit}>↻ {loading ? "更新中" : "更新"}</button><button className="ghost-button" onClick={() => void copyShareUrl()}>↗ {shareState === "copied" ? "URLをコピーしました" : shareState === "failed" ? "コピーできませんでした" : "共有URLをコピー"}</button><button className="ghost-button" onClick={() => downloadReleaseCsv(work)} disabled={loading || saving}>CSV出力</button><button className={editable ? "ghost-button" : "primary-button"} disabled={loading || saving || startingEdit} onClick={editable ? onEndEditing : onBeginEditing}>{startingEdit ? "最新データを取得中" : editable ? "編集を終了" : "更新して編集"}</button><button className="ghost-button" onClick={onCopy} disabled={editDisabled}>⧉ 作業をコピー</button><button className="danger-button" onClick={onDelete} disabled={editDisabled}>作業を削除</button><button className="ghost-button" disabled={editDisabled} onClick={() => onOpenEditor({ type: "work", item: work.release })}>作業情報を編集</button></div></header>
+    {(editNotice || editable) && <p className="edit-mode-notice" role="status">{editNotice || `編集期限 ${new Date(editSession?.expiresAt ?? 0).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}。保存すると30分延長されます。`}</p>}
     <div id="overview" className="release-banner"><div className="release-main"><span className="status-pill">{work.release.status}</span><h2>{work.release.projectNumber || "プロジェクト番号未設定"}</h2><p><span className="system-id-badge">{work.release.systemId}</span>{work.release.environment} 環境</p></div><div className="release-meta"><div><span>実施日時</span><strong>{work.release.releaseDate}</strong></div><div><span>責任者</span><strong>{work.release.manager}</strong></div><div><span>作業進捗</span><strong>{progress}%</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div></div></div>
     <div className="summary-grid"><article className="metric-card"><span className="metric-icon blue">◷</span><div><small>作業項目</small><strong>{work.timeline.length}</strong><em>件</em></div><p>{completed}件 完了</p></article><article className="metric-card"><span className="metric-icon purple">♙</span><div><small>当日体制</small><strong>{work.staffing.length}</strong><em>名</em></div><p>対応メンバー</p></article><article className="metric-card"><span className="metric-icon green">✓</span><div><small>申請・承認</small><strong>{approved}</strong><em>/{work.approvals.length}</em></div><p>結了済み</p></article><article className="metric-card"><span className="metric-icon amber">↗</span><div><small>関連資料</small><strong>{work.links.length}</strong><em>件</em></div><p>すぐにアクセス</p></article></div>
-    <div className="workspace-grid"><section id="timeline" className={`panel timeline-panel ${timelineView === "gantt" ? "gantt-panel" : ""}`}><div className="panel-heading"><div><span className="section-kicker">ALL-IN-ONE</span><h2>タイムチャート</h2><p className="timeline-drag-hint">{timelineView === "list" ? "作業と当日体制を一覧で編集。作業行は上下にドラッグ可能" : "作業名の左の⋮⋮で並べ替え・グループ移動。各バーは5分単位でドラッグ変更。バー左下の丸で前提、右下の丸で後続を接続"}</p></div><div className="panel-actions"><div className="view-switch" aria-label="オールインワン表示"><button className={timelineView === "list" ? "active" : ""} onClick={() => setTimelineView("list")} aria-pressed={timelineView === "list"}>☷ リスト</button><button className={timelineView === "gantt" ? "active" : ""} onClick={() => setTimelineView("gantt")} aria-pressed={timelineView === "gantt"}>▥ ガント</button></div><button className="ghost-button compact-button" disabled={loading || saving} onClick={() => onOpenModal("timelineGroup")}>＋ グループ</button><button className="ghost-button compact-button" disabled={loading || saving} onClick={() => onOpenModal("serverState")}>＋ サーバ状態</button><button className="staffing-button compact-button" onClick={() => onOpenModal("staffing")}>＋ 体制</button><button className="primary-button compact-button" onClick={() => onOpenModal("timeline")}>＋ 作業</button></div></div>{timelineView === "list" ? <AllInOneList serverStates={work.serverStates ?? []} onEditServerState={(item) => onOpenEditor({ type: "serverState", item })} onMoveGroup={onMoveGroup} onEditGroup={(group) => onOpenEditor({ type: "timelineGroup", item: group })} groups={work.timelineGroups ?? []} items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEditTimeline={(item) => onOpenEditor({ type: "timeline", item })} onEditStaffing={(item) => onOpenEditor({ type: "staffing", item })} onOpenApproval={(item) => onOpenPreview({ type: "approval", item })} onOpenResource={(item) => onOpenPreview({ type: "link", item })} onReorder={onReorderTimeline} onStatusChange={onUpdateTimelineStatus} /> : <GanttChart serverStates={work.serverStates ?? []} onEditServerState={(item) => onOpenEditor({ type: "serverState", item })} onServerStateTimeChange={onUpdateServerStateTime} onMoveGroup={onMoveGroup} onEditGroup={(group) => onOpenEditor({ type: "timelineGroup", item: group })} groups={work.timelineGroups ?? []} onReorder={onReorderTimeline} onConnect={onConnectTimeline} items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEdit={(item) => onOpenEditor({ type: "timeline", item })} onEditStaffing={(item) => onOpenEditor({ type: "staffing", item })} onOpenPreview={onOpenPreview} onTimeChange={onUpdateTimelineTime} onStaffingTimeChange={onUpdateStaffingTime} onStatusChange={onUpdateTimelineStatus} />}</section>
-      <section id="approvals" className="panel approvals-panel"><div className="panel-heading"><div><span className="section-kicker">APPROVALS</span><h2>申請物一覧</h2></div><button className="ghost-button" onClick={() => onOpenModal("approval")}>＋ 追加</button></div><div className="approval-list">{work.approvals.map((item) => <article key={item.id} className="approval-row"><button type="button" className="approval-detail-button" onClick={() => onOpenPreview({ type: "approval", item })} aria-label={`${item.title}の詳細を開く`}><span className={`approval-status-icon status-${item.status}`} aria-hidden="true">{item.status === "未申請" ? "○" : item.status === "申請中" ? "↗" : item.status === "回付済" ? "⇢" : "✓"}</span><span><strong>{item.title}</strong><small>{item.category ? <b className="approval-category-badge">{item.category}</b> : null}{item.owner}・期限 {formatDueDate(item.due)}</small>{item.note && <small className="item-note">備考：{item.note}</small>}</span><span className="external-link">詳細 ›</span></button><div className="approval-quick-actions"><select value={item.status} onChange={(event) => onUpdateApprovalStatus(item.id, event.target.value as ApprovalStatus)} disabled={loading || saving} aria-label={`${item.title}のステータス`}><option>未申請</option><option>申請中</option><option>回付済</option><option>結了済</option></select>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer">開く ↗</a> : <span>URL未登録</span>}</div></article>)}{!work.approvals.length && <p className="section-empty">まだ申請物はありません</p>}</div></section></div>
-    <section id="links" className="panel links-panel"><div className="panel-heading"><div><span className="section-kicker">RESOURCES</span><h2>手順書・関連リンク</h2></div><button className="ghost-button" onClick={() => onOpenModal("link")}>＋ 追加</button></div><div className="link-grid">{work.links.map((item) => <article key={item.id} className="link-card"><button type="button" className="link-card-detail" onClick={() => onOpenPreview({ type: "link", item })} aria-label={`${item.title}の詳細を開く`}><span className="doc-icon">▤</span><span><small>{item.category}</small><strong>{item.title}</strong><p>{item.description}</p>{item.note && <p className="item-note">備考：{item.note}</p>}</span><b>›</b></button>{item.url ? <a className="link-direct-button" href={item.url} target="_blank" rel="noopener noreferrer">そのまま開く ↗</a> : <span className="link-direct-button disabled">URL未登録</span>}</article>)}</div>{!work.links.length && <p className="section-empty links-empty">まだリンクはありません</p>}</section>
+    <div className="workspace-grid"><section id="timeline" className={`panel timeline-panel ${timelineView === "gantt" ? "gantt-panel" : ""}`}><div className="panel-heading"><div><span className="section-kicker">ALL-IN-ONE</span><h2>タイムチャート</h2><p className="timeline-drag-hint">{!editable || timelineView === "list" ? "作業・サーバ状態・当日体制を確認" : "作業名の左の⋮⋮で並べ替え・グループ移動。各バーは5分単位でドラッグ変更。バー左下の丸で前提、右下の丸で後続を接続"}</p></div><div className="panel-actions"><div className="view-switch" aria-label="オールインワン表示"><button className={timelineView === "list" ? "active" : ""} onClick={() => setTimelineView("list")} aria-pressed={timelineView === "list"}>☷ リスト</button><button className={timelineView === "gantt" ? "active" : ""} onClick={() => setTimelineView("gantt")} aria-pressed={timelineView === "gantt"}>▥ ガント</button></div><button className="ghost-button compact-button" disabled={editDisabled} onClick={() => onOpenModal("timelineGroup")}>＋ グループ</button><button className="ghost-button compact-button" disabled={editDisabled} onClick={() => onOpenModal("serverState")}>＋ サーバ状態</button><button className="staffing-button compact-button" disabled={editDisabled} onClick={() => onOpenModal("staffing")}>＋ 体制</button><button className="primary-button compact-button" disabled={editDisabled} onClick={() => onOpenModal("timeline")}>＋ 作業</button></div></div>{timelineView === "list" ? <AllInOneList editable={editable} serverStates={work.serverStates ?? []} onEditServerState={(item) => openDetail({ type: "serverState", item })} onMoveGroup={onMoveGroup} onEditGroup={(group) => onOpenEditor({ type: "timelineGroup", item: group })} groups={work.timelineGroups ?? []} items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEditTimeline={(item) => openDetail({ type: "timeline", item })} onEditStaffing={(item) => openDetail({ type: "staffing", item })} onOpenApproval={(item) => onOpenPreview({ type: "approval", item })} onOpenResource={(item) => onOpenPreview({ type: "link", item })} onReorder={onReorderTimeline} onStatusChange={onUpdateTimelineStatus} /> : <GanttChart editable={editable} serverStates={work.serverStates ?? []} onEditServerState={(item) => openDetail({ type: "serverState", item })} onServerStateTimeChange={onUpdateServerStateTime} onMoveGroup={onMoveGroup} onEditGroup={(group) => onOpenEditor({ type: "timelineGroup", item: group })} groups={work.timelineGroups ?? []} onReorder={onReorderTimeline} onConnect={onConnectTimeline} items={work.timeline} assignments={work.staffing} approvals={work.approvals} links={work.links} disabled={loading || saving} onEdit={(item) => openDetail({ type: "timeline", item })} onEditStaffing={(item) => openDetail({ type: "staffing", item })} onOpenPreview={onOpenPreview} onTimeChange={onUpdateTimelineTime} onStaffingTimeChange={onUpdateStaffingTime} onStatusChange={onUpdateTimelineStatus} />}</section>
+      <section id="approvals" className="panel approvals-panel"><div className="panel-heading"><div><span className="section-kicker">APPROVALS</span><h2>申請物一覧</h2></div><button className="ghost-button" disabled={editDisabled} onClick={() => onOpenModal("approval")}>＋ 追加</button></div><div className="approval-list">{work.approvals.map((item) => <article key={item.id} className="approval-row"><button type="button" className="approval-detail-button" onClick={() => onOpenPreview({ type: "approval", item })} aria-label={`${item.title}の詳細を開く`}><span className={`approval-status-icon status-${item.status}`} aria-hidden="true">{item.status === "未申請" ? "○" : item.status === "申請中" ? "↗" : item.status === "回付済" ? "⇢" : "✓"}</span><span><strong>{item.title}</strong><small>{item.category ? <b className="approval-category-badge">{item.category}</b> : null}{item.owner}・期限 {formatDueDate(item.due)}</small>{item.note && <small className="item-note">備考：{item.note}</small>}</span><span className="external-link">詳細 ›</span></button><div className="approval-quick-actions"><select value={item.status} onChange={(event) => onUpdateApprovalStatus(item.id, event.target.value as ApprovalStatus)} disabled={editDisabled} aria-label={`${item.title}のステータス`}><option>未申請</option><option>申請中</option><option>回付済</option><option>結了済</option></select>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer">開く ↗</a> : <span>URL未登録</span>}</div></article>)}{!work.approvals.length && <p className="section-empty">まだ申請物はありません</p>}</div></section></div>
+    <section id="links" className="panel links-panel"><div className="panel-heading"><div><span className="section-kicker">RESOURCES</span><h2>手順書・関連リンク</h2></div><button className="ghost-button" disabled={editDisabled} onClick={() => onOpenModal("link")}>＋ 追加</button></div><div className="link-grid">{work.links.map((item) => <article key={item.id} className="link-card"><button type="button" className="link-card-detail" onClick={() => onOpenPreview({ type: "link", item })} aria-label={`${item.title}の詳細を開く`}><span className="doc-icon">▤</span><span><small>{item.category}</small><strong>{item.title}</strong><p>{item.description}</p>{item.note && <p className="item-note">備考：{item.note}</p>}</span><b>›</b></button>{item.url ? <a className="link-direct-button" href={item.url} target="_blank" rel="noopener noreferrer">そのまま開く ↗</a> : <span className="link-direct-button disabled">URL未登録</span>}</article>)}</div>{!work.links.length && <p className="section-empty links-empty">まだリンクはありません</p>}</section>
     <footer>最終更新：{work.release.updatedAt || "未更新"} ・ {work.release.updatedBy}</footer>
   </>;
 }
@@ -1043,9 +1141,9 @@ function linkedResource(item: TimelineItem, links: ResourceLink[]) {
   return (item.kind || "作業") === "作業" && item.resourceLinkId ? links.find((link) => link.id === item.resourceLinkId) : undefined;
 }
 
-function TimelineList({ items, groups, onEditGroup, onMoveGroup, approvals, links, disabled, onEdit, onOpenApproval, onOpenResource, onReorder, onStatusChange }: { items: TimelineItem[]; groups: TimelineGroup[]; onMoveGroup: GroupMove; onEditGroup: (group: TimelineGroup) => void; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEdit: (item: TimelineItem) => void; onOpenApproval: (item: ApprovalItem) => void; onOpenResource: (item: ResourceLink) => void; onReorder: TimelineReorder; onStatusChange: (id: number, action: "start" | "complete") => void }) {
+function TimelineList({ items, editable, groups, onEditGroup, onMoveGroup, approvals, links, disabled, onEdit, onOpenApproval, onOpenResource, onReorder, onStatusChange }: { items: TimelineItem[]; editable: boolean; groups: TimelineGroup[]; onMoveGroup: GroupMove; onEditGroup: (group: TimelineGroup) => void; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEdit: (item: TimelineItem) => void; onOpenApproval: (item: ApprovalItem) => void; onOpenResource: (item: ResourceLink) => void; onReorder: TimelineReorder; onStatusChange: (id: number, action: "start" | "complete") => void }) {
   const [draggingId, setDraggingId] = useState<number | null>(null);
-  const groupMove = useTimelineGroupMove(groups, disabled, onMoveGroup);
+  const groupMove = useTimelineGroupMove(groups, disabled || !editable, onMoveGroup);
   const plans: TimelinePlan[] = ["本線", "コンチプラン"];
   const sections = timelineSections(items, groups);
   const numbers = timelineNumbers(groups.length ? sections : [{
@@ -1070,9 +1168,9 @@ function TimelineList({ items, groups, onEditGroup, onMoveGroup, approvals, link
         tabIndex={groupId == null ? undefined : -1}>
         {groupId != null && groupMove.handle(groupId, name)}
         <h3>{name}</h3><span>{planItems.length}件</span>
-        {groupId != null && <GroupNameEditButton id={groupId} name={name} disabled={disabled} onEdit={onEditGroup} />}
+        {groupId != null && <GroupNameEditButton id={groupId} name={name} disabled={disabled || !editable} onEdit={onEditGroup} />}
       </div>
-      {planItems.length ? planItems.map((item) => { const approval = linkedApproval(item, approvals); const resource = linkedResource(item, links); return <div key={item.id} draggable={!disabled} className={`timeline-row ${item.status === "完了" ? "done" : ""} ${draggingId === item.id ? "dragging" : ""}`} onClick={() => onEdit(item)} onKeyDown={(event) => { if (event.key === "Enter") onEdit(item); }} onDragStart={(event: DragEvent<HTMLDivElement>) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(item.id)); setDraggingId(item.id); }} onDragEnd={() => setDraggingId(null)} onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()} onDrop={(event: DragEvent<HTMLDivElement>) => { event.preventDefault(); event.stopPropagation(); const sourceId = Number(event.dataTransfer.getData("text/plain")) || draggingId; const source = items.find((row) => row.id === sourceId); if (!disabled && draggingId !== null && source) onReorder(source.id, item.id, plan ?? source.plan, "before", groupId); setDraggingId(null); }} role="button" tabIndex={disabled ? -1 : 0} aria-label={`${item.title}を編集`} title="ドラッグして並べ替え。クリックで編集"><span className="drag-handle">⋮⋮</span><span className="time">{formatDateTime(item.startAt)}</span><span className="line"><i>{item.status === "完了" ? "✓" : "•"}</i></span><span className="task"><strong><span className="timeline-item-number">{numbers.get(item.id)}</span><b className={`timeline-kind kind-${item.kind || "作業"}`}>{item.kind || "作業"}</b>{item.title}</strong>{item.component && <small className="timeline-component" title={item.component}>対象：{item.component}</small>}{item.content && <small className="timeline-content">{item.content}</small>}{approval && <button type="button" className="timeline-approval-link" onClick={(event) => { event.stopPropagation(); onOpenApproval(approval); }}>申請物：{approval.title} ›</button>}{resource && <button type="button" className="timeline-resource-link" onClick={(event) => { event.stopPropagation(); onOpenResource(resource); }}>手順書：{resource.title} ›</button>}<small><b className="time-kind planned">予定</b>{groups.length > 0 && `${item.plan}・`}担当：{item.owner}・{formatDateTimeRange(item.startAt, item.endAt)}</small><small className={`actual-time ${item.actualStartAt ? "recorded" : ""}`}><b className="time-kind actual">実績</b>{item.actualStartAt ? item.actualEndAt ? formatDateTimeRange(item.actualStartAt, item.actualEndAt) : `${formatDateTime(item.actualStartAt)}–進行中` : "未入力"}</small></span><span className="timeline-row-actions"><span className={`tag status-${item.status}`}>{item.status}</span>{item.status === "未着手" && <button type="button" className="timeline-action start" disabled={disabled} onClick={(event) => { event.stopPropagation(); onStatusChange(item.id, "start"); }}>▶ 開始</button>}{item.status === "進行中" && <button type="button" className="timeline-action complete" disabled={disabled} onClick={(event) => { event.stopPropagation(); onStatusChange(item.id, "complete"); }}>✓ 完了</button>}</span></div>; }) : <p className="timeline-group-empty">ここにドロップして移動</p>}
+      {planItems.length ? planItems.map((item) => { const approval = linkedApproval(item, approvals); const resource = linkedResource(item, links); return <div key={item.id} draggable={editable && !disabled} className={`timeline-row ${item.status === "完了" ? "done" : ""} ${draggingId === item.id ? "dragging" : ""}`} onClick={() => onEdit(item)} onKeyDown={(event) => { if (event.key === "Enter") onEdit(item); }} onDragStart={(event: DragEvent<HTMLDivElement>) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(item.id)); setDraggingId(item.id); }} onDragEnd={() => setDraggingId(null)} onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()} onDrop={(event: DragEvent<HTMLDivElement>) => { event.preventDefault(); event.stopPropagation(); const sourceId = Number(event.dataTransfer.getData("text/plain")) || draggingId; const source = items.find((row) => row.id === sourceId); if (editable && !disabled && draggingId !== null && source) onReorder(source.id, item.id, plan ?? source.plan, "before", groupId); setDraggingId(null); }} role="button" tabIndex={disabled ? -1 : 0} aria-label={`${item.title}${editable ? "を編集" : "の明細を表示"}`} title={editable ? "ドラッグして並べ替え。クリックで編集" : "クリックで詳細表示"}><span className="drag-handle">⋮⋮</span><span className="time">{formatDateTime(item.startAt)}</span><span className="line"><i>{item.status === "完了" ? "✓" : "•"}</i></span><span className="task"><strong><span className="timeline-item-number">{numbers.get(item.id)}</span><b className={`timeline-kind kind-${item.kind || "作業"}`}>{item.kind || "作業"}</b>{item.title}</strong>{item.component && <small className="timeline-component" title={item.component}>対象：{item.component}</small>}{item.content && <small className="timeline-content">{item.content}</small>}{approval && <button type="button" className="timeline-approval-link" onClick={(event) => { event.stopPropagation(); onOpenApproval(approval); }}>申請物：{approval.title} ›</button>}{resource && <button type="button" className="timeline-resource-link" onClick={(event) => { event.stopPropagation(); onOpenResource(resource); }}>手順書：{resource.title} ›</button>}<small><b className="time-kind planned">予定</b>{groups.length > 0 && `${item.plan}・`}担当：{item.owner}・{formatDateTimeRange(item.startAt, item.endAt)}</small><small className={`actual-time ${item.actualStartAt ? "recorded" : ""}`}><b className="time-kind actual">実績</b>{item.actualStartAt ? item.actualEndAt ? formatDateTimeRange(item.actualStartAt, item.actualEndAt) : `${formatDateTime(item.actualStartAt)}–進行中` : "未入力"}</small></span><span className="timeline-row-actions"><span className={`tag status-${item.status}`}>{item.status}</span>{item.status === "未着手" && <button type="button" className="timeline-action start" disabled={disabled || !editable} onClick={(event) => { event.stopPropagation(); onStatusChange(item.id, "start"); }}>▶ 開始</button>}{item.status === "進行中" && <button type="button" className="timeline-action complete" disabled={disabled || !editable} onClick={(event) => { event.stopPropagation(); onStatusChange(item.id, "complete"); }}>✓ 完了</button>}</span></div>; }) : <p className="timeline-group-empty">ここにドロップして移動</p>}
     </section>;
   })}</div>;
 }
@@ -1124,9 +1222,9 @@ function currentLocalDateTime() {
   return fromMinutes(currentLocalMinutes());
 }
 
-function AllInOneList({ items, groups, onEditGroup, onMoveGroup, assignments, serverStates, onEditServerState, approvals, links, disabled, onEditTimeline, onEditStaffing, onOpenApproval, onOpenResource, onReorder, onStatusChange }: { items: TimelineItem[]; groups: TimelineGroup[]; onMoveGroup: GroupMove; onEditGroup: (group: TimelineGroup) => void; serverStates: ServerStatePeriod[]; onEditServerState: (item: ServerStatePeriod) => void; assignments: StaffingAssignment[]; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEditTimeline: (item: TimelineItem) => void; onEditStaffing: (item: StaffingAssignment) => void; onOpenApproval: (item: ApprovalItem) => void; onOpenResource: (item: ResourceLink) => void; onReorder: TimelineReorder; onStatusChange: (id: number, action: "start" | "complete") => void }) {
+function AllInOneList({ items, editable, groups, onEditGroup, onMoveGroup, assignments, serverStates, onEditServerState, approvals, links, disabled, onEditTimeline, onEditStaffing, onOpenApproval, onOpenResource, onReorder, onStatusChange }: { items: TimelineItem[]; editable: boolean; groups: TimelineGroup[]; onMoveGroup: GroupMove; onEditGroup: (group: TimelineGroup) => void; serverStates: ServerStatePeriod[]; onEditServerState: (item: ServerStatePeriod) => void; assignments: StaffingAssignment[]; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEditTimeline: (item: TimelineItem) => void; onEditStaffing: (item: StaffingAssignment) => void; onOpenApproval: (item: ApprovalItem) => void; onOpenResource: (item: ResourceLink) => void; onReorder: TimelineReorder; onStatusChange: (id: number, action: "start" | "complete") => void }) {
   return <div className="all-in-one-list">
-    <section className="operation-list-section"><div className="operation-subheading"><div><span className="operation-icon work">◷</span><h3>タイムチャート</h3></div><span>{items.length}件</span></div><TimelineList onMoveGroup={onMoveGroup} onEditGroup={onEditGroup} groups={groups} items={items} approvals={approvals} links={links} disabled={disabled} onEdit={onEditTimeline} onOpenApproval={onOpenApproval} onOpenResource={onOpenResource} onReorder={onReorder} onStatusChange={onStatusChange} /></section>
+    <section className="operation-list-section"><div className="operation-subheading"><div><span className="operation-icon work">◷</span><h3>タイムチャート</h3></div><span>{items.length}件</span></div><TimelineList editable={editable} onMoveGroup={onMoveGroup} onEditGroup={onEditGroup} groups={groups} items={items} approvals={approvals} links={links} disabled={disabled} onEdit={onEditTimeline} onOpenApproval={onOpenApproval} onOpenResource={onOpenResource} onReorder={onReorder} onStatusChange={onStatusChange} /></section>
     <section className="operation-list-section">
       <div className="operation-subheading"><h3>サーバ状態（予定）</h3><span>{serverStates.length}件</span></div>
       {!serverStates.length ? <p className="section-empty">サーバ状態は未登録です</p> : <div className="server-state-list">{serverStateLanes(serverStates).flatMap(({ periods }) => periods.map((item) =>
@@ -1143,9 +1241,9 @@ function AllInOneList({ items, groups, onEditGroup, onMoveGroup, assignments, se
 
 type GanttDrag = { id: number; itemType: "timeline" | "staffing" | "serverState"; mode: "move" | "start" | "end"; pointerId: number; originX: number; start: number; end: number; currentStart: number; currentEnd: number; laneWidth: number; moved: boolean };
 
-function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serverStates, onEditServerState, onServerStateTimeChange, approvals, links, disabled, onEdit, onEditStaffing, onOpenPreview, onConnect, onReorder, onTimeChange, onStaffingTimeChange, onStatusChange }: { items: TimelineItem[]; groups: TimelineGroup[]; onMoveGroup: GroupMove; onEditGroup: (group: TimelineGroup) => void; serverStates: ServerStatePeriod[]; onEditServerState: (item: ServerStatePeriod) => void; onServerStateTimeChange: (id: number, startAt: string, endAt: string) => void; assignments: StaffingAssignment[]; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEdit: (item: TimelineItem) => void; onEditStaffing: (item: StaffingAssignment) => void; onOpenPreview: (preview: PreviewItem) => void; onReorder: TimelineReorder; onConnect: (sourceId: number, targetId: number) => void; onTimeChange: (id: number, startAt: string, endAt: string) => void; onStaffingTimeChange: (id: number, startAt: string, endAt: string) => void; onStatusChange: (id: number, action: "start" | "complete") => void }) {
+function GanttChart({ items, editable, groups, onEditGroup, onMoveGroup, assignments, serverStates, onEditServerState, onServerStateTimeChange, approvals, links, disabled, onEdit, onEditStaffing, onOpenPreview, onConnect, onReorder, onTimeChange, onStaffingTimeChange, onStatusChange }: { items: TimelineItem[]; editable: boolean; groups: TimelineGroup[]; onMoveGroup: GroupMove; onEditGroup: (group: TimelineGroup) => void; serverStates: ServerStatePeriod[]; onEditServerState: (item: ServerStatePeriod) => void; onServerStateTimeChange: (id: number, startAt: string, endAt: string) => void; assignments: StaffingAssignment[]; approvals: ApprovalItem[]; links: ResourceLink[]; disabled: boolean; onEdit: (item: TimelineItem) => void; onEditStaffing: (item: StaffingAssignment) => void; onOpenPreview: (preview: PreviewItem) => void; onReorder: TimelineReorder; onConnect: (sourceId: number, targetId: number) => void; onTimeChange: (id: number, startAt: string, endAt: string) => void; onStaffingTimeChange: (id: number, startAt: string, endAt: string) => void; onStatusChange: (id: number, action: "start" | "complete") => void }) {
   const chartRef = useRef<HTMLDivElement>(null);
-  const groupMove = useTimelineGroupMove(groups, disabled, onMoveGroup);
+  const groupMove = useTimelineGroupMove(groups, disabled || !editable, onMoveGroup);
   const rowDrag = useRef<{ id: number; pointerId: number } | null>(null);
   const [movingRow, setMovingRow] = useState<number | null>(null);
   const [insertion, setInsertion] = useState<GanttInsertion | null>(null);
@@ -1153,7 +1251,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
   const suppressClickRef = useRef(false);
   const lockedRangeRef = useRef<{ start: number; end: number } | null>(null);
   const [draftTimes, setDraftTimes] = useState<Record<string, { start: number; end: number }>>({});
-  const dependencies = useGanttDependencies(chartRef, items, draftTimes, disabled, onConnect);
+  const dependencies = useGanttDependencies(chartRef, items, draftTimes, disabled || !editable, onConnect);
   const [currentMinute, setCurrentMinute] = useState(currentLocalMinutes);
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentMinute(currentLocalMinutes()), 30_000);
@@ -1215,7 +1313,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
   }
 
   function beginTimeDrag(event: ReactPointerEvent<HTMLElement>, id: number, itemType: GanttDrag["itemType"], mode: GanttDrag["mode"], start: number, end: number) {
-    if (disabled) return;
+    if (disabled || !editable) return;
     const lane = event.currentTarget.closest(".gantt-lane");
     if (!(lane instanceof HTMLElement)) return;
     event.preventDefault();
@@ -1257,13 +1355,13 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
       delete next[draftKey(drag.itemType, drag.id)];
       return next;
     });
-    if (drag.moved) {
+    if (drag.moved && editable) {
       const saveTime = { timeline: onTimeChange, staffing: onStaffingTimeChange, serverState: onServerStateTimeChange }[drag.itemType];
       saveTime(drag.id, fromMinutes(drag.currentStart), fromMinutes(drag.currentEnd));
     }
   }
 
-  return <div className="gantt-scroll" data-timeline-group-surface><div ref={chartRef} className={`gantt-chart ${currentTimeVisible ? "now-visible" : ""}`} style={{ minWidth: `${Math.max(850, 350 + duration * 1.35)}px`, "--gantt-now-left": currentTimeLeft } as CSSProperties} role="group" aria-label={`${formatMinutes(rangeStart)}から${formatMinutes(rangeEnd)}までの作業と当日体制`}>
+  return <div className="gantt-scroll" data-timeline-group-surface><div ref={chartRef} className={`gantt-chart ${currentTimeVisible ? "now-visible" : ""} ${editable ? "" : "readonly"}`} style={{ minWidth: `${Math.max(850, 350 + duration * 1.35)}px`, "--gantt-now-left": currentTimeLeft } as CSSProperties} role="group" aria-label={`${formatMinutes(rangeStart)}から${formatMinutes(rangeEnd)}までの作業と当日体制`}>
     <GanttDependencyLayer {...dependencies.layer} />
     <div className="gantt-corner">作業・メンバー</div><div className="gantt-action-header">操作</div><div className="gantt-axis">{ticks.map((tick) => <span key={tick} style={{ left: `${((tick - rangeStart) / duration) * 100}%` }}>{formatMinutes(tick)}</span>)}{currentTimeVisible ? <i className="gantt-now-marker" style={{ left: currentTimeLeft }}><b>現在 {formatMinutes(currentMinute)}</b></i> : <em className="gantt-now-outside">現在 {formatMinutes(currentMinute)}（表示範囲外）</em>}</div>
     <div className="gantt-section-label"><span className="operation-icon work">◷</span>作業</div><div className="gantt-section-action" aria-hidden="true" /><div className="gantt-section-line"><span>WORK</span><div className="gantt-legend"><i className="planned" />予定<i className="actual" />実績</div></div>
@@ -1281,7 +1379,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
             tabIndex={section.id === null ? undefined : -1} title={section.name}>
             {section.id !== null && groupMove.handle(section.id, section.name)}
             <span>{section.name}</span>
-            {section.id !== null && <GroupNameEditButton id={section.id} name={section.name} disabled={disabled} onEdit={onEditGroup} />}
+            {section.id !== null && <GroupNameEditButton id={section.id} name={section.name} disabled={disabled || !editable} onEdit={onEditGroup} />}
           </div>
           <div className="gantt-section-action">{section.items.length}件</div>
           <div className="gantt-section-line">{section.items.length === 0 ? "作業行をここにドロップ" : ""}</div>
@@ -1297,7 +1395,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
       const dragging = dragRef.current?.itemType === "timeline" && dragRef.current.id === item.id;
       const approval = linkedApproval(item, approvals);
       const resource = linkedResource(item, links);
-      const canMove = items.length > 1 || groups.length > 0;
+      const canMove = editable && (items.length > 1 || groups.length > 0);
       return <div className={`gantt-row ${groups.length ? "gantt-group-member" : ""} ${index === siblings.length - 1 ? "gantt-group-last" : ""} ${movingRow === item.id ? "gantt-row-moving" : ""}`} key={item.id}
         data-gantt-reorder-row={item.id} data-insertion={insertion?.id === item.id ? insertion.position : undefined}>
         <div className={`gantt-label ${canMove ? "gantt-label-reorderable" : ""}`}>
@@ -1338,9 +1436,9 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
           {approval && <button type="button" className="timeline-approval-link gantt-approval-link" onClick={() => onOpenPreview({ type: "approval", item: approval })}>申請物：{approval.title} ›</button>}
           {resource && <button type="button" className="timeline-resource-link gantt-resource-link" onClick={() => onOpenPreview({ type: "link", item: resource })}>手順書：{resource.title} ›</button>}
         </div>
-        <div className="gantt-action-cell"><span className={`tag status-${item.status}`}>{item.status}</span>{item.status === "未着手" && <button type="button" className="timeline-action start" disabled={disabled} onClick={() => onStatusChange(item.id, "start")}>▶ 開始</button>}{item.status === "進行中" && <button type="button" className="timeline-action complete" disabled={disabled} onClick={() => onStatusChange(item.id, "complete")}>✓ 完了</button>}</div>
-        <div className="gantt-lane work-gantt-lane" style={{ backgroundSize: `${100 / Math.max(1, ticks.length - 1)}% 100%` }}><div data-dependency-bar={item.id} className={`gantt-bar gantt-${item.status} plan-${item.plan} ${dragging ? "dragging" : ""} ${disabled ? "disabled" : ""}`} style={{ left: `${((start - rangeStart) / duration) * 100}%`, width: `${((end - start) / duration) * 100}%` }}><button className="gantt-bar-content" onPointerDown={(event) => beginTimeDrag(event, item.id, "timeline", "move", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } onEdit(item); }} disabled={disabled} aria-label={`${item.title}の予定時間帯をドラッグで移動。クリックで編集`} title="左右にドラッグして予定時間帯を移動"><span>{item.status === "完了" ? "✓ " : ""}{item.title}</span></button><button className="gantt-resize-handle start" onPointerDown={(event) => beginTimeDrag(event, item.id, "timeline", "start", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${item.title}の予定開始時刻をドラッグで変更`} title="予定開始時刻を変更" /><button className="gantt-resize-handle end" onPointerDown={(event) => beginTimeDrag(event, item.id, "timeline", "end", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${item.title}の予定終了時刻をドラッグで変更`} title="予定終了時刻を変更" /></div>
-          {items.length > 1 && (["predecessor", "successor"] as const).map((direction) => {
+        <div className="gantt-action-cell"><span className={`tag status-${item.status}`}>{item.status}</span>{item.status === "未着手" && <button type="button" className="timeline-action start" disabled={disabled || !editable} onClick={() => onStatusChange(item.id, "start")}>▶ 開始</button>}{item.status === "進行中" && <button type="button" className="timeline-action complete" disabled={disabled || !editable} onClick={() => onStatusChange(item.id, "complete")}>✓ 完了</button>}</div>
+        <div className="gantt-lane work-gantt-lane" style={{ backgroundSize: `${100 / Math.max(1, ticks.length - 1)}% 100%` }}><div data-dependency-bar={item.id} className={`gantt-bar gantt-${item.status} plan-${item.plan} ${dragging ? "dragging" : ""} ${disabled ? "disabled" : ""}`} style={{ left: `${((start - rangeStart) / duration) * 100}%`, width: `${((end - start) / duration) * 100}%` }}><button className="gantt-bar-content" onPointerDown={(event) => beginTimeDrag(event, item.id, "timeline", "move", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } onEdit(item); }} disabled={disabled} aria-label={`${item.title}${editable ? "の予定時間帯をドラッグで移動。クリックで編集" : "の予定を表示"}`} title={editable ? "左右にドラッグして予定時間帯を移動" : "クリックで明細を表示"}><span>{item.status === "完了" ? "✓ " : ""}{item.title}</span></button><button className="gantt-resize-handle start" onPointerDown={(event) => beginTimeDrag(event, item.id, "timeline", "start", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${item.title}の予定開始時刻をドラッグで変更`} title="予定開始時刻を変更" /><button className="gantt-resize-handle end" onPointerDown={(event) => beginTimeDrag(event, item.id, "timeline", "end", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${item.title}の予定終了時刻をドラッグで変更`} title="予定終了時刻を変更" /></div>
+          {editable && items.length > 1 && (["predecessor", "successor"] as const).map((direction) => {
             const before = direction === "predecessor";
             const label = before ? "前提作業" : "後続作業";
             return <button key={direction} type="button"
@@ -1352,7 +1450,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
               {...dependencies.handle(item, direction, onEdit)}
             />;
           })}
-          {actualStart !== null && actualEnd !== null && <button type="button" className={`actual-gantt-bar ${item.actualEndAt ? "complete" : "running"}`} style={{ left: `${((actualStart - rangeStart) / duration) * 100}%`, width: `${Math.max(1.2, ((actualEnd - actualStart) / duration) * 100)}%` }} onClick={() => onEdit(item)} disabled={disabled} aria-label={`${item.title}の実績を編集`} title={item.actualEndAt ? formatDateTimeRange(item.actualStartAt || "", item.actualEndAt) : `${formatDateTime(item.actualStartAt || "")}から進行中`} />}</div>
+          {actualStart !== null && actualEnd !== null && <button type="button" className={`actual-gantt-bar ${item.actualEndAt ? "complete" : "running"}`} style={{ left: `${((actualStart - rangeStart) / duration) * 100}%`, width: `${Math.max(1.2, ((actualEnd - actualStart) / duration) * 100)}%` }} onClick={() => onEdit(item)} disabled={disabled} aria-label={`${item.title}${editable ? "の実績を編集" : "の実績を表示"}`} title={item.actualEndAt ? formatDateTimeRange(item.actualStartAt || "", item.actualEndAt) : `${formatDateTime(item.actualStartAt || "")}から進行中`} />}</div>
       </div>;
     })}
     {stateLanes.length > 0 && <>
@@ -1379,7 +1477,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
             return <div key={item.id} className={`staffing-gantt-bar server-state-bar ${color} ${dragging ? "dragging" : ""}`}
               style={{ left: `${((start - rangeStart) / duration) * 100}%`, width: `${((end - start) / duration) * 100}%` }}>
               <button type="button" className="staffing-gantt-content" disabled={disabled}
-                aria-label={`${label}の予定を編集`} title={`${item.status} ${formatDateTimeRange(fromMinutes(start), fromMinutes(end))}`}
+                aria-label={`${label}の予定を${editable ? "編集" : "表示"}`} title={`${item.status} ${formatDateTimeRange(fromMinutes(start), fromMinutes(end))}`}
                 {...dragEvents("move")} onClick={() => {
                   if (suppressClickRef.current) { suppressClickRef.current = false; return; }
                   onEditServerState(item);
@@ -1397,7 +1495,7 @@ function GanttChart({ items, groups, onEditGroup, onMoveGroup, assignments, serv
       const start = draft?.start ?? savedStart;
       const end = draft?.end ?? savedEnd;
       const dragging = dragRef.current?.itemType === "staffing" && dragRef.current.id === assignment.id;
-      return <div className="gantt-row" key={`staffing-${assignment.id}`}><div className="gantt-label staffing-gantt-label"><button type="button" className="gantt-label-detail staffing-label-detail" onClick={() => onOpenPreview({ type: "staffing", item: assignment })} disabled={disabled} aria-label={`${assignment.name}の体制明細を表示`}><span className="member-avatar">{assignment.name.slice(0, 1)}</span><span><span className="staffing-name-line"><strong>{assignment.name}</strong><b className={`staffing-mode-badge mode-${assignment.workMode}`}>{staffingModeIcon(assignment.workMode)} {assignment.workMode}</b></span><small>{assignment.phone || "電話番号未登録"}・{assignment.location || assignment.workMode}・{formatDateTimeRange(fromMinutes(start), fromMinutes(end))}</small></span></button></div><div className="gantt-action-cell staffing-action-cell" aria-hidden="true" /><div className="gantt-lane" style={{ backgroundSize: `${100 / Math.max(1, ticks.length - 1)}% 100%` }}><div className={`staffing-gantt-bar mode-${assignment.workMode} ${dragging ? "dragging" : ""} ${disabled ? "disabled" : ""}`} style={{ left: `${((start - rangeStart) / duration) * 100}%`, width: `${((end - start) / duration) * 100}%` }}><button type="button" className="staffing-gantt-content" onPointerDown={(event) => beginTimeDrag(event, assignment.id, "staffing", "move", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } onEditStaffing(assignment); }} disabled={disabled} aria-label={`${assignment.name}の対応時間帯をドラッグで移動。クリックで編集`} title="左右にドラッグして対応時間帯を移動"><strong>{staffingModeIcon(assignment.workMode)} {assignment.workMode}・{assignment.name}</strong><span>{assignment.location || assignment.note || formatDateTimeRange(fromMinutes(start), fromMinutes(end))}</span></button><button className="gantt-resize-handle start" onPointerDown={(event) => beginTimeDrag(event, assignment.id, "staffing", "start", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${assignment.name}の対応開始時刻をドラッグで変更`} title="対応開始時刻を変更" /><button className="gantt-resize-handle end" onPointerDown={(event) => beginTimeDrag(event, assignment.id, "staffing", "end", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${assignment.name}の対応終了時刻をドラッグで変更`} title="対応終了時刻を変更" /></div></div></div>;
+      return <div className="gantt-row" key={`staffing-${assignment.id}`}><div className="gantt-label staffing-gantt-label"><button type="button" className="gantt-label-detail staffing-label-detail" onClick={() => onOpenPreview({ type: "staffing", item: assignment })} disabled={disabled} aria-label={`${assignment.name}の体制明細を表示`}><span className="member-avatar">{assignment.name.slice(0, 1)}</span><span><span className="staffing-name-line"><strong>{assignment.name}</strong><b className={`staffing-mode-badge mode-${assignment.workMode}`}>{staffingModeIcon(assignment.workMode)} {assignment.workMode}</b></span><small>{assignment.phone || "電話番号未登録"}・{assignment.location || assignment.workMode}・{formatDateTimeRange(fromMinutes(start), fromMinutes(end))}</small></span></button></div><div className="gantt-action-cell staffing-action-cell" aria-hidden="true" /><div className="gantt-lane" style={{ backgroundSize: `${100 / Math.max(1, ticks.length - 1)}% 100%` }}><div className={`staffing-gantt-bar mode-${assignment.workMode} ${dragging ? "dragging" : ""} ${disabled ? "disabled" : ""}`} style={{ left: `${((start - rangeStart) / duration) * 100}%`, width: `${((end - start) / duration) * 100}%` }}><button type="button" className="staffing-gantt-content" onPointerDown={(event) => beginTimeDrag(event, assignment.id, "staffing", "move", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} onClick={() => { if (suppressClickRef.current) { suppressClickRef.current = false; return; } onEditStaffing(assignment); }} disabled={disabled} aria-label={`${assignment.name}${editable ? "の対応時間帯をドラッグで移動。クリックで編集" : "の体制明細を表示"}`} title={editable ? "左右にドラッグして対応時間帯を移動" : "クリックで明細を表示"}><strong>{staffingModeIcon(assignment.workMode)} {assignment.workMode}・{assignment.name}</strong><span>{assignment.location || assignment.note || formatDateTimeRange(fromMinutes(start), fromMinutes(end))}</span></button><button className="gantt-resize-handle start" onPointerDown={(event) => beginTimeDrag(event, assignment.id, "staffing", "start", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${assignment.name}の対応開始時刻をドラッグで変更`} title="対応開始時刻を変更" /><button className="gantt-resize-handle end" onPointerDown={(event) => beginTimeDrag(event, assignment.id, "staffing", "end", savedStart, savedEnd)} onPointerMove={moveTimeDrag} onPointerUp={endTimeDrag} onPointerCancel={endTimeDrag} disabled={disabled} aria-label={`${assignment.name}の対応終了時刻をドラッグで変更`} title="対応終了時刻を変更" /></div></div></div>;
     })}
   </div></div>;
 }
@@ -1531,18 +1629,19 @@ function UrlInputField({ label, defaultValue }: { label: string; defaultValue?: 
   return <div className="url-input-field"><label>{label}<input ref={inputRef} name="url" inputMode="url" defaultValue={defaultValue} placeholder="後から登録できます" /></label><div className="url-tool-actions"><button type="button" onClick={() => void pasteUrl()}>クリップボードからペースト</button><button type="button" onClick={encodeUrl}>URLエンコード</button>{message && <span role="status">{message}</span>}</div></div>;
 }
 
-function PreviewModal({ preview, timelineItems, onClose, onEdit, onRequestDelete }: { preview: PreviewItem; timelineItems: TimelineItem[]; onClose: () => void; onEdit: (target: EditTarget) => void; onRequestDelete: (target: DetailTarget) => void }) {
+function PreviewModal({ preview, editable, timelineItems, onClose, onEdit, onRequestDelete }: { preview: PreviewItem; editable: boolean; timelineItems: TimelineItem[]; onClose: () => void; onEdit: (target: EditTarget) => void; onRequestDelete: (target: DetailTarget) => void }) {
   const successors = preview.type === "timeline" ? timelineItems.filter((item) => preview.item.successorIds?.includes(item.id)) : [];
   const predecessors = preview.type === "timeline" ? timelineItems.filter((item) => item.successorIds?.includes(preview.item.id)) : [];
-  const title = preview.type === "staffing" ? preview.item.name : preview.item.title;
-  const kicker = preview.type === "timeline" ? "TIMELINE DETAIL" : preview.type === "staffing" ? "STAFFING DETAIL" : preview.type === "approval" ? "APPROVAL DETAIL" : "RESOURCE DETAIL";
+  const title = preview.type === "staffing" ? preview.item.name : preview.type === "serverState" ? preview.item.status : preview.item.title;
+  const kicker = preview.type === "timeline" ? "TIMELINE DETAIL" : preview.type === "staffing" ? "STAFFING DETAIL" : preview.type === "approval" ? "APPROVAL DETAIL" : preview.type === "serverState" ? "サーバ状態（予定）" : "RESOURCE DETAIL";
   const externalUrl = preview.type === "approval" || preview.type === "link" ? preview.item.url : "";
   return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><div className="modal preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-title" onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><div><span className="section-kicker">{kicker}</span><h2 id="preview-title">{title}</h2></div><button onClick={onClose} aria-label="閉じる">×</button></div><div className="preview-body">
     {preview.type === "timeline" ? <><div className="preview-status"><span className={`tag status-${preview.item.status}`}>{preview.item.status}</span><span className="preview-category">{preview.item.kind || "作業"}・{preview.item.plan}</span></div>{preview.item.content && <p>{preview.item.content}</p>}<dl>{preview.item.component && <div><dt>対象コンポーネント</dt><dd>{preview.item.component}</dd></div>}<div><dt>担当者</dt><dd>{preview.item.owner}</dd></div><div><dt>予定</dt><dd>{formatDateTimeRange(preview.item.startAt, preview.item.endAt)}</dd></div><div><dt>実績</dt><dd>{preview.item.actualStartAt ? preview.item.actualEndAt ? formatDateTimeRange(preview.item.actualStartAt, preview.item.actualEndAt) : `${formatDateTime(preview.item.actualStartAt)}–進行中` : "未入力"}</dd></div>{predecessors.length > 0 && <div><dt>前提作業</dt><dd>{predecessors.map((item) => item.title).join("、")}</dd></div>}{successors.length > 0 && <div><dt>後続作業</dt><dd>{successors.map((item) => item.title).join("、")}</dd></div>}</dl></>
       : preview.type === "staffing" ? <><dl><div><dt>対応形態</dt><dd><span className={`staffing-mode-badge mode-${preview.item.workMode}`}>{staffingModeIcon(preview.item.workMode)} {preview.item.workMode}</span></dd></div><div><dt>電話番号</dt><dd>{preview.item.phone || "未登録"}</dd></div><div><dt>場所・拠点</dt><dd>{preview.item.location || preview.item.workMode}</dd></div><div><dt>対応時間</dt><dd>{formatDateTimeRange(preview.item.startAt, preview.item.endAt)}</dd></div></dl>{preview.item.note && <div className="preview-note"><strong>備考</strong><p>{preview.item.note}</p></div>}</>
+      : preview.type === "serverState" ? <dl><div><dt>対象コンポーネント</dt><dd>{preview.item.component}</dd></div><div><dt>予定</dt><dd>{formatDateTimeRange(preview.item.startAt, preview.item.endAt)}</dd></div></dl>
       : preview.type === "approval" ? <><div className="preview-status"><span className={`tag status-${preview.item.status}`}>{preview.item.status}</span>{preview.item.category && <span className="preview-category">{preview.item.category}</span>}</div><dl><div><dt>担当者</dt><dd>{preview.item.owner}</dd></div><div><dt>期限</dt><dd>{formatDueDate(preview.item.due)}</dd></div></dl>{preview.item.note && <div className="preview-note"><strong>備考</strong><p>{preview.item.note}</p></div>}</>
       : <><span className="preview-category">{preview.item.category}</span><p>{preview.item.description}</p>{preview.item.note && <div className="preview-note"><strong>備考</strong><p>{preview.item.note}</p></div>}</>}
-    <div className="modal-actions modal-actions-split"><button type="button" className="danger-button" onClick={() => onRequestDelete(preview)}>削除</button><span><button type="button" className="ghost-button" onClick={() => onEdit(preview)}>情報を編集</button>{(preview.type === "approval" || preview.type === "link") && (externalUrl ? <a className="primary-button modal-link-button" href={externalUrl} target="_blank" rel="noopener noreferrer">そのまま開く ↗</a> : <span className="link-unregistered">リンク未登録</span>)}</span></div>
+    <div className="modal-actions modal-actions-split">{editable ? <button type="button" className="danger-button" onClick={() => onRequestDelete(preview)}>削除</button> : <span />}<span>{editable && <button type="button" className="ghost-button" onClick={() => onEdit(preview)}>情報を編集</button>}{(preview.type === "approval" || preview.type === "link") && (externalUrl ? <a className="primary-button modal-link-button" href={externalUrl} target="_blank" rel="noopener noreferrer">そのまま開く ↗</a> : <span className="link-unregistered">リンク未登録</span>)}</span></div>
   </div></div></div>;
 }
 

@@ -192,6 +192,22 @@ test("partial release updates preserve timeline and other detail arrays", async 
   assert.equal(reloaded.body.approvals[0].note, "");
 });
 
+test("release edit sessions expire after 30 minutes and only cover one release", async () => {
+  const source = await readFile(new URL("../src/editSession.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  const { startEditSession, isEditSessionActive } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const start = 100_000;
+  const session = startEditSession(1, start);
+  assert.equal(isEditSessionActive(null, 1, start), false);
+  assert.equal(isEditSessionActive(session, 2, start), false);
+  assert.equal(isEditSessionActive(session, 1, start + 30 * 60 * 1000 - 1), true);
+  assert.equal(isEditSessionActive(session, 1, start + 30 * 60 * 1000), false);
+  const renewed = startEditSession(1, start + 20 * 60 * 1000);
+  assert.equal(isEditSessionActive(renewed, 1, start + 30 * 60 * 1000), true);
+});
+
 test("timeline dependency edits update incoming and outgoing edges atomically", () => {
   const original = [{ id: 1, successorIds: [2, 4] }, { id: 2, successorIds: [3] }, { id: 3 }, { id: 4 }];
   const edited = setTimelineDependencies(original, 2, [4, 4], [3]);
